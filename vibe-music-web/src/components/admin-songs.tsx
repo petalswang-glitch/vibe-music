@@ -195,7 +195,7 @@ export function AdminSongs() {
           </div>
         );
       case "release":
-        return <span className="whitespace-nowrap">{row.releaseTime}</span>;
+        return <span className="whitespace-nowrap">{row.releaseTime ?? "未知"}</span>;
       default:
         return (
           <div className="flex flex-wrap gap-2 text-primary">

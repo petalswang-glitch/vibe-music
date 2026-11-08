@@ -25,6 +25,15 @@ function song(id, audioUrl = `/media/songs/${id}.mp3`) {
   };
 }
 
+test("persisted queues preserve songs with unknown release dates", () => {
+  const source = createPlayerStore();
+  source.getState().playSong({ ...song(1), releaseTime: null });
+  const restored = createPlayerStore();
+  restorePlayer(restored, playerSnapshot(source.getState()));
+  assert.equal(restored.getState().queue.length, 1);
+  assert.equal(restored.getState().queue[0].releaseTime, null);
+});
+
 class FakeAudio extends EventTarget {
   src = "";
   currentSrc = "";

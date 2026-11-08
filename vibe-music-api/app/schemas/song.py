@@ -39,4 +39,4 @@ class SongView(ApiModel):
     cover_url: str | None
     audio_url: str | None
     like_status: int = 0
-    release_time: date
+    release_time: date | None

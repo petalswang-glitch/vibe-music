@@ -25,7 +25,7 @@ async def search_songs(session, keyword: str | None):
                 contains(Song.album, keyword),
             )
         )
-        .order_by(Song.release_time.desc(), Song.id.desc())
+        .order_by(Song.release_time.desc().nulls_last(), Song.id.desc())
         .limit(10)
     )
     return await _songs(session, statement)

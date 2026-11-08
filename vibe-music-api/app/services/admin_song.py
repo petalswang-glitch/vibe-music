@@ -30,7 +30,7 @@ async def listing(session, query):
         statement,
         query.page_num,
         query.page_size,
-        (Song.release_time.desc(), Song.id.desc()),
+        (Song.release_time.desc().nulls_last(), Song.id.desc()),
     )
     if not rows:
         return Result(message="未找到相关数据", data=PageResult(total=0, items=None))
@@ -96,11 +96,12 @@ async def edit(session, body):
         ("song_name", "name"),
         ("album", "album"),
         ("style", "style"),
-        ("release_time", "release_time"),
     ):
         value = getattr(body, field)
         if value is not None:
             setattr(row, target, value)
+    if "release_time" in body.model_fields_set:
+        row.release_time = body.release_time
     # Original updateSong clears/rebuilds mappings even when style is omitted.
     await genres(session, row.id, body.style)
     await session.commit()

@@ -49,7 +49,7 @@ async def candidate_ids(session: AsyncSession, favorites, styles) -> list[int]:
         await session.scalars(
             select(Song.id)
             .where(*eligible_songs(favorites, styles))
-            .order_by(Song.release_time.desc(), Song.id.desc())
+            .order_by(Song.release_time.desc().nulls_last(), Song.id.desc())
             .limit(POOL_SIZE)
         )
     )

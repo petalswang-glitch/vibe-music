@@ -117,12 +117,12 @@ export function AdminSongForm({
           发行日期
           <input
             type="date"
-            required
             value={values.releaseTime}
             disabled={mutation.isPending}
             onChange={(e) => change("releaseTime", e.target.value)}
             className={field}
           />
+          <span className="mt-1 block text-xs text-muted-foreground">留空表示未知</span>
         </label>
         <fieldset disabled={mutation.isPending} className="sm:col-span-2">
           <legend className="text-sm">曲风（可多选）</legend>

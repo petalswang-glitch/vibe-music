@@ -21,6 +21,34 @@ def mp3_bytes():
     return (b"\xff\xfb\x90\x00" + bytes(413)) * 100
 
 
+async def test_unknown_release_date_can_be_added_filled_preserved_and_cleared(
+    account, admin, catalogue
+):
+    headers = bearer(await login(account, admin))
+    client, session = account["client"], account["session"]
+    payload = body(catalogue)
+    payload.pop("releaseTime")
+    response = await client.post("/admin/addSong", json=payload, headers=headers)
+    assert response.json()["code"] == 0
+    row = await session.scalar(select(Song).where(Song.name == payload["songName"]))
+    assert row.release_time is None
+    response = await client.post("/song/getAllSongs", json={
+        "pageNum": 1, "pageSize": 20, "songName": payload["songName"]
+    })
+    assert response.json()["data"]["items"][0]["releaseTime"] is None
+    for change, expected in (
+        ({"releaseTime": "2020-02-03"}, date(2020, 2, 3)),
+        ({"album": "Changed album"}, date(2020, 2, 3)),
+        ({"releaseTime": None}, None),
+    ):
+        response = await client.put("/admin/updateSong", json={
+            "songId": row.id, **change
+        }, headers=headers)
+        assert response.json()["code"] == 0
+        await session.refresh(row)
+        assert row.release_time == expected
+
+
 def body(catalogue, **changes):
     return dict(
         artistId=catalogue["artist"].id,

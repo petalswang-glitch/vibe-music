@@ -36,7 +36,7 @@ class Song(Base):
     audio_url: Mapped[str | None] = mapped_column(String(255))
     cover_key: Mapped[str | None] = mapped_column(String(1024))
     audio_key: Mapped[str | None] = mapped_column(String(1024))
-    release_time: Mapped[date] = mapped_column(Date)
+    release_time: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class Style(Base):

@@ -8,7 +8,7 @@ export type ManagedSong = {
   style: string | null;
   coverUrl: string | null;
   audioUrl: string | null;
-  releaseTime: string;
+  releaseTime: string | null;
 };
 export type ArtistOption = { artistId: number; artistName: string };
 export type SongValues = {
@@ -44,7 +44,7 @@ export function songPayload(
   return {
     songName: values.songName,
     album: values.album,
-    releaseTime: values.releaseTime,
+    releaseTime: values.releaseTime || null,
     style: values.styles.join(","),
     ...(songId === undefined ? { artistId } : { songId }),
   };

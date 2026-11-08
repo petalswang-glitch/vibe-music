@@ -29,3 +29,9 @@ test("audio duration keeps the legacy two decimals and rejects unresolved metada
   for (const value of [NaN, Infinity, -1, 0, 1e12])
     assert.equal(audioDuration(value), null);
 });
+
+test("an empty release date is explicitly cleared rather than omitted", () => {
+  const values = { songName: "Test", album: "Album", releaseTime: "", styles: [] };
+  assert.equal(songPayload(values, 7).releaseTime, null);
+  assert.equal(songPayload(values, 7, 11).releaseTime, null);
+});

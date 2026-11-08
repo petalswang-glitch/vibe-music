@@ -25,3 +25,13 @@ others
 /.cache/
 /.backups/
 *.baiduyun.p.downloading
+# Local project learning documents (never commit to GitHub)
+/docs/项目学习/
+# Local optimization notes
+/docs/优化方案.md
+
+# Local dataset, import reports and working notes
+/datasets/
+/task_plan.md
+/findings.md
+/progress.md

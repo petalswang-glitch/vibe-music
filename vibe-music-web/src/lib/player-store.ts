@@ -269,7 +269,7 @@ export function restorePlayer(store: PlayerStore, value: unknown) {
         (row.artistName === null || typeof row.artistName === "string") &&
         (row.coverUrl === null || typeof row.coverUrl === "string") &&
         (row.duration === null || typeof row.duration === "string") &&
-        typeof row.releaseTime === "string" &&
+        (row.releaseTime === null || typeof row.releaseTime === "string") &&
         (row.likeStatus === null ||
           row.likeStatus === 0 ||
           row.likeStatus === 1)

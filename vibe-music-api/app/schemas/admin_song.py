@@ -24,7 +24,7 @@ class SongAdd(ApiModel):
     song_name: str = Field(min_length=1, max_length=255)
     album: str = Field(min_length=1, max_length=255)
     style: str | None = Field(default=None, max_length=255)
-    release_time: date
+    release_time: date | None = None
 
 
 class SongUpdate(ApiModel):
@@ -46,4 +46,4 @@ class ManagedSong(ApiModel):
     style: str | None
     cover_url: str | None
     audio_url: str | None
-    release_time: date
+    release_time: date | None

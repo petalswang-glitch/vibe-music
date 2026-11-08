@@ -7,7 +7,7 @@ export type Song = {
   coverUrl: string | null;
   audioUrl: string | null;
   likeStatus: number | null;
-  releaseTime: string;
+  releaseTime: string | null;
 };
 
 export type SongPage = { total: number; items: Song[] | null };

@@ -30,7 +30,7 @@ export function parseAgentContent(content: string): {
             duration: nullable(row.duration),
             coverUrl: nullable(row.coverUrl),
             audioUrl: nullable(row.audioUrl),
-            releaseTime: nullable(row.releaseTime) ?? "",
+            releaseTime: nullable(row.releaseTime),
             likeStatus: null,
           });
           seen.add(row.songId);
