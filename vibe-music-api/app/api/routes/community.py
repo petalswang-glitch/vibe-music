@@ -1,13 +1,13 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
 from app.schemas.community import FeedbackInput, PlaylistComment, SongComment
 from app.schemas.song import Result
 from app.services import community as service
-from app.services.auth import locked_user
+from app.services.auth import locked_user, optional_user_id
 
 router = APIRouter(tags=["comments", "feedback"])
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -16,15 +16,45 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 @router.post("/comment/addSongComment", response_model=Result[None])
 async def add_song(query: SongComment, request: Request, session: Session):
     user = await locked_user(request, session)
-    await service.add_comment(session, user.id, query.song_id, query.content)
+    await service.add_comment(
+        session, user.id, query.song_id, query.content, parent_id=query.parent_id
+    )
     return Result(message="添加成功", data=None)
 
 
 @router.post("/comment/addPlaylistComment", response_model=Result[None])
 async def add_playlist(query: PlaylistComment, request: Request, session: Session):
     user = await locked_user(request, session)
-    await service.add_comment(session, user.id, query.playlist_id, query.content, playlist=True)
+    await service.add_comment(
+        session,
+        user.id,
+        query.playlist_id,
+        query.content,
+        playlist=True,
+        parent_id=query.parent_id,
+    )
     return Result(message="添加成功", data=None)
+
+
+@router.get("/v1/comments")
+async def list_comments(
+    request: Request,
+    session: Session,
+    target_type: Annotated[Literal["song", "playlist"], Query(alias="targetType")],
+    target_id: Annotated[int, Query(alias="targetId", gt=0, le=2**63 - 1)],
+    cursor: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+):
+    user_id = await optional_user_id(request, session)
+    data = await service.list_comments_cursor(
+        session,
+        target_type=target_type,
+        target_id=target_id,
+        cursor=cursor,
+        limit=limit,
+        user_id=user_id,
+    )
+    return Result(data=data)
 
 
 @router.patch("/comment/likeComment/{id}", response_model=Result[None])

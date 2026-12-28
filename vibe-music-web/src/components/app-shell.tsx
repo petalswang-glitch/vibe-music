@@ -4,9 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Disc3,
+  Flame,
   Home,
   Heart,
   Library,
+  ListPlus,
   MicVocal,
   Moon,
   Sun,
@@ -61,9 +63,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         {[
           { href: "/", label: "推荐" },
+          { href: "/charts", label: "热歌榜" },
           { href: "/library", label: "曲库" },
           { href: "/artist", label: "歌手" },
           { href: "/playlist", label: "歌单" },
+          { href: "/my-playlists", label: "我的歌单" },
           { href: "/like", label: "喜欢" },
         ].map(({ href, label }) => (
           <Link
@@ -94,6 +98,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               发现
             </p>
             <Link
+              href="/charts"
+              className={`flex items-center gap-3 rounded-lg px-4 py-3 text-sm ${path === "/charts" ? "bg-primary/10 text-primary" : "hover:bg-muted"}`}
+            >
+              <Flame size={19} />
+              热歌榜
+            </Link>
+            <Link
               href="/library"
               className={`flex items-center gap-3 rounded-lg px-4 py-3 text-sm ${path === "/library" ? "bg-primary/10 text-primary" : "hover:bg-muted"}`}
             >
@@ -113,6 +124,13 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <Disc3 size={19} />
               歌单
+            </Link>
+            <Link
+              href="/my-playlists"
+              className={`flex items-center gap-3 rounded-lg px-4 py-3 text-sm ${path.startsWith("/my-playlists") ? "bg-primary/10 text-primary" : "hover:bg-muted"}`}
+            >
+              <ListPlus size={19} />
+              我的歌单
             </Link>
             <Link
               href="/like"

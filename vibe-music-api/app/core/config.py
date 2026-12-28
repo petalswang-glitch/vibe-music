@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     minio_secure: bool = False
     minio_bucket: str = "vibe-music-data"
     minio_region: str = "us-east-1"
+    media_signed_audio_enabled: bool = False
+    media_sign_secret: SecretStr | None = None
+    media_url_ttl_seconds: int = Field(default=300, gt=0)
     auth_secret: SecretStr | None = None
     otp_hmac_secret: SecretStr | None = None
     auth_token_seconds: int = Field(default=21600, gt=0)

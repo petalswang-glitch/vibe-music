@@ -65,6 +65,8 @@ class PlaylistDetailView(PlaylistView):
     introduction: str | None
     songs: list[SongView]
     like_status: int = 0
+    is_owner: bool = False
+    visibility: str = "public"
     comments: list[CommentView]
 
 

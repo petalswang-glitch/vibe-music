@@ -1,13 +1,13 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.limits import login_limits
 from app.core.security import BusinessError, dummy_verify, hash_password, verify_password
 from app.db.session import get_session
-from app.models import Admin, Feedback
+from app.models import Admin, AuditLog, Feedback
 from app.repositories import catalogue as repository
 from app.schemas.admin import AdminLogin, FeedbackQuery, FeedbackView, LegacyId
 from app.schemas.song import PageResult, Result
@@ -97,3 +97,43 @@ async def delete_feedback(
 @router.delete("/deleteFeedbacks", response_model=Result[None])
 async def delete_feedbacks(ids: list[LegacyId], admin: Administrator, session: Session):
     return await remove_feedback(session, ids)
+
+
+@router.get("/auditLogs")
+async def audit_logs(
+    admin: Administrator,
+    response: Response,
+    session: Session,
+    page_num: Annotated[int, Query(alias="pageNum", ge=1)] = 1,
+    page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
+):
+    statement = select(
+        AuditLog.id,
+        AuditLog.actor_admin_id,
+        AuditLog.action,
+        AuditLog.target_type,
+        AuditLog.target_id,
+        AuditLog.detail,
+        AuditLog.created_at,
+    )
+    total, rows = await repository.page(
+        session, statement, page_num, page_size, (AuditLog.created_at.desc(), AuditLog.id.desc())
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return Result(
+        data={
+            "total": total,
+            "items": [
+                {
+                    "id": r["id"],
+                    "actorAdminId": r["actor_admin_id"],
+                    "action": r["action"],
+                    "targetType": r["target_type"],
+                    "targetId": r["target_id"],
+                    "detail": r["detail"],
+                    "createdAt": r["created_at"].isoformat(),
+                }
+                for r in rows
+            ],
+        }
+    )

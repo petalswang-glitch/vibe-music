@@ -20,6 +20,8 @@ export type Comment = {
   createTime: string;
   likeCount: number | null;
   likedByMe?: boolean;
+  parentId?: number | null;
+  replies?: Comment[];
 };
 export type ArtistDetail = Artist & {
   gender: number | null;
@@ -32,5 +34,7 @@ export type PlaylistDetail = Playlist & {
   introduction: string | null;
   songs: Song[];
   likeStatus: number;
+  isOwner?: boolean;
+  visibility?: "public" | "private";
   comments: Comment[];
 };

@@ -1,11 +1,11 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { LoaderCircle, Play } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowDown, ArrowUp, LoaderCircle, Lock, Play, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { CoverImage } from "@/components/cover-image";
-import { getApi } from "@/lib/api-client";
+import { apiClient, getApi } from "@/lib/api-client";
 import { SongTable } from "@/components/song-table";
 import type { ArtistDetail, PlaylistDetail } from "@/types/catalogue";
 import type { Song } from "@/types/song";
@@ -15,10 +15,16 @@ import { viewerKey } from "@/lib/favorite-cache";
 import { FavoriteButton } from "@/components/favorite-button";
 import { CommunityComments } from "@/components/community-comments";
 
-export function DetailSongs({ songs }: { songs: Song[] }) {
+export function DetailSongs({
+  songs,
+  renderExtraActions,
+}: {
+  songs: Song[];
+  renderExtraActions?: (song: Song, index: number) => React.ReactNode;
+}) {
   return (
     <div className="overflow-hidden rounded-xl border bg-card shadow-paper">
-      <SongTable songs={songs} />
+      <SongTable songs={songs} renderExtraActions={renderExtraActions} />
     </div>
   );
 }
@@ -31,8 +37,30 @@ export function CatalogueDetail({
   id: number;
 }) {
   const { user, ready } = useAuth();
+  const queryClient = useQueryClient();
   const playQueue = usePlayer((state) => state.playQueue);
   const [tab, setTab] = useState<"songs" | "comments">("songs");
+  const removeTrack = useMutation({
+    mutationFn: async (songId: number) => {
+      const { data } = await apiClient.delete(`/v1/playlists/${id}/tracks/${songId}`);
+      if (data.code !== 0) throw new Error(data.message);
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["playlist", "detail", id] }),
+        queryClient.invalidateQueries({ queryKey: ["my-playlists"] }),
+      ]);
+    },
+  });
+  const reorderTracks = useMutation({
+    mutationFn: async (songIds: number[]) => {
+      const { data } = await apiClient.patch(`/v1/playlists/${id}/tracks/order`, { songIds });
+      if (data.code !== 0) throw new Error(data.message);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["playlist", "detail", id] });
+    },
+  });
   const result = useQuery({
     queryKey: [kind, "detail", id, viewerKey(user?.userId)],
     enabled: ready,
@@ -93,7 +121,15 @@ export function CatalogueDetail({
           />
         </div>
         <div className="min-w-0 flex-1 text-center sm:text-left">
-          <h1 className="font-serif-display text-3xl font-semibold">{name}</h1>
+          <h1 className="flex flex-wrap items-center justify-center gap-2 font-serif-display text-3xl font-semibold sm:justify-start">
+            {name}
+            {!artist && info.visibility === "private" && (
+              <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-sans text-xs font-normal text-muted-foreground">
+                <Lock size={12} />
+                私密
+              </span>
+            )}
+          </h1>
           {artist && (
             <p className="mt-3 text-sm text-muted-foreground">
               {info.area ?? "未知地区"}
@@ -162,7 +198,55 @@ export function CatalogueDetail({
           role={artist ? undefined : "tabpanel"}
           aria-labelledby={artist ? undefined : "playlist-songs-tab"}
         >
-          <DetailSongs songs={info.songs} />
+          <DetailSongs
+            songs={info.songs}
+            renderExtraActions={
+              !artist && info.isOwner
+                ? (track, index) => (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={`上移 ${track.songName}`}
+                        title="上移"
+                        disabled={index === 0 || reorderTracks.isPending}
+                        onClick={() => {
+                          const ids = info.songs.map((s) => s.songId);
+                          [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]];
+                          reorderTracks.mutate(ids);
+                        }}
+                        className="rounded-lg p-2 hover:bg-muted disabled:opacity-30"
+                      >
+                        <ArrowUp size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`下移 ${track.songName}`}
+                        title="下移"
+                        disabled={index === info.songs.length - 1 || reorderTracks.isPending}
+                        onClick={() => {
+                          const ids = info.songs.map((s) => s.songId);
+                          [ids[index], ids[index + 1]] = [ids[index + 1], ids[index]];
+                          reorderTracks.mutate(ids);
+                        }}
+                        className="rounded-lg p-2 hover:bg-muted disabled:opacity-30"
+                      >
+                        <ArrowDown size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`从歌单移除 ${track.songName}`}
+                        title="移除"
+                        disabled={removeTrack.isPending}
+                        onClick={() => removeTrack.mutate(track.songId)}
+                        className="rounded-lg p-2 hover:bg-muted hover:text-destructive disabled:opacity-30"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </>
+                  )
+                : undefined
+            }
+          />
         </div>
       )}
       {!artist && tab === "comments" && (

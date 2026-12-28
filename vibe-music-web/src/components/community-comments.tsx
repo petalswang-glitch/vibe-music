@@ -15,7 +15,7 @@ import { authError, useAuth } from "@/providers/auth-provider";
 import type { Comment } from "@/types/catalogue";
 
 type Action =
-  | { type: "add"; content: string }
+  | { type: "add"; content: string; parentId?: number }
   | { type: "like" | "unlike" | "delete"; id: number };
 
 export function CommunityComments({
@@ -32,6 +32,8 @@ export function CommunityComments({
   const { user, ready } = useAuth();
   const client = useQueryClient();
   const [content, setContent] = useState("");
+  const [replyTargetId, setReplyTargetId] = useState<number | null>(null);
+  const [replyContent, setReplyContent] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const mutation = useMutation({
@@ -43,6 +45,7 @@ export function CommunityComments({
           {
             [`${kind}Id`]: id,
             content: action.content,
+            ...(action.parentId ? { parentId: action.parentId } : {}),
           },
         );
       } else {
@@ -63,10 +66,19 @@ export function CommunityComments({
     },
     onSuccess: async ({ revision, action }) => {
       if (revision === getBrowserSessionRevision()) {
-        if (action.type === "add") setContent("");
+        if (action.type === "add") {
+          if (action.parentId) {
+            setReplyTargetId(null);
+            setReplyContent("");
+          } else {
+            setContent("");
+          }
+        }
         setMessage(
           action.type === "add"
-            ? "评论发布成功"
+            ? action.parentId
+              ? "回复发布成功"
+              : "评论发布成功"
             : action.type === "like"
               ? "点赞成功"
               : action.type === "unlike"
@@ -175,6 +187,23 @@ export function CommunityComments({
                     )}
                     <button
                       type="button"
+                      disabled={!ready || mutation.isPending}
+                      onClick={() => {
+                        if (!user) {
+                          setAuthOpen(true);
+                          return;
+                        }
+                        setReplyTargetId(
+                          replyTargetId === comment.commentId ? null : comment.commentId,
+                        );
+                        setReplyContent("");
+                      }}
+                      className="rounded p-1 hover:text-primary disabled:opacity-40"
+                    >
+                      回复
+                    </button>
+                    <button
+                      type="button"
                       aria-pressed={Boolean(comment.likedByMe)}
                       aria-label={`${comment.likedByMe ? "取消点赞" : "点赞"}评论 ${comment.commentId}`}
                       disabled={!ready || mutation.isPending}
@@ -193,6 +222,42 @@ export function CommunityComments({
                     </button>
                   </div>
                 </div>
+                {replyTargetId === comment.commentId && (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const text = replyContent.trim();
+                      if (text) act({ type: "add", content: text, parentId: comment.commentId });
+                    }}
+                    className="mt-3 flex gap-2"
+                  >
+                    <input
+                      value={replyContent}
+                      maxLength={180}
+                      placeholder={`回复 ${comment.username ?? "用户"}...`}
+                      onChange={(e) => setReplyContent(e.target.value)}
+                      className="min-w-0 flex-1 rounded-lg border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!replyContent.trim() || mutation.isPending}
+                      className="shrink-0 rounded-lg bg-primary px-4 py-1.5 text-xs text-white disabled:opacity-40"
+                    >
+                      发送
+                    </button>
+                  </form>
+                )}
+                {comment.replies && comment.replies.length > 0 && (
+                  <div className="mt-3 space-y-2 rounded-lg bg-muted/40 p-3">
+                    {comment.replies.map((reply) => (
+                      <div key={reply.commentId} className="text-xs leading-relaxed">
+                        <span className="font-medium text-primary">{reply.username ?? "用户"}</span>
+                        <span className="mx-1.5 text-muted-foreground">·</span>
+                        <span>{reply.content}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </article>
           ))}

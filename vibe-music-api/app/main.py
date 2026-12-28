@@ -24,12 +24,14 @@ from app.api.routes import (
     admin_user,
     agent,
     agent_config,
+    album,
     catalogue,
     community,
     favorite,
     health,
     media,
     song,
+    user_playlist,
 )
 from app.core.config import Settings, get_settings
 from app.core.security import BusinessError
@@ -153,6 +155,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(agent_config.router)
     application.include_router(song.router)
     application.include_router(catalogue.router)
+    application.include_router(album.router)
+    application.include_router(user_playlist.router)
     application.include_router(account.router)
     application.include_router(admin.router)
     application.include_router(admin_user.router)

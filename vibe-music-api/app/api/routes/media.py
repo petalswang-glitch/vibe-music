@@ -7,6 +7,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
+from app.services.media_signing import verify_media_signature
+
 router = APIRouter(prefix="/media", tags=["media"])
 REQUEST_HEADERS = {"range", "if-range", "if-none-match", "if-modified-since"}
 RESPONSE_HEADERS = {
@@ -63,6 +65,16 @@ def if_range_matches(value: str, headers: httpx.Headers) -> bool:
 @router.get("/{object_key:path}")
 async def read_media(object_key: str, request: Request):
     key = validate_object_key(object_key)
+    settings = request.app.state.settings
+    if settings.media_signed_audio_enabled and key.startswith("songs/"):
+        if not verify_media_signature(
+            key,
+            request.query_params.get("exp"),
+            request.query_params.get("sig"),
+            settings,
+            request.app.state.auth_secret,
+        ):
+            raise HTTPException(403, "音频访问签名无效或已过期")
     # The signed internal URL never reaches the browser. Region is set explicitly so
     # signing performs no synchronous network lookup in the async request handler.
     client = request.app.state.media_http

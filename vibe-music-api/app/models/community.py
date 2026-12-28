@@ -63,6 +63,7 @@ class Comment(Base):
         Index("ix_tb_comment_user_id", "user_id"),
         Index("ix_tb_comment_song_id", "song_id"),
         Index("ix_tb_comment_playlist_id", "playlist_id"),
+        Index("ix_tb_comment_parent_id", "parent_id"),
         CheckConstraint(
             "(type = 0 AND song_id IS NOT NULL AND playlist_id IS NULL) OR "
             "(type = 1 AND playlist_id IS NOT NULL AND song_id IS NULL)",
@@ -88,6 +89,10 @@ class Comment(Base):
     create_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     type: Mapped[int] = mapped_column(SmallInteger)
     like_count: Mapped[int | None] = mapped_column(BigInteger)
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tb_comment.id", ondelete="CASCADE", onupdate="CASCADE"), nullable=True
+    )
+    status: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
 
 
 class CommentLike(Base):

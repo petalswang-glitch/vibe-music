@@ -51,8 +51,21 @@ async def recommend_songs_by_style(session, style: str | None):
 
 
 async def get_hot_songs(session):
-    # "Hot" is the original tool name; the source uses random songs, not play counts.
-    return await _songs(session, song_selection().order_by(func.random()).limit(20))
+    # Prefer real 30-day play events; top up with random catalogue rows for cold start.
+    from app.services.charts import top_songs
+
+    ranked = await top_songs(session, window="30d", limit=20)
+    rows = [RecommendedSongView(**row).model_dump(mode="json", by_alias=True) for row in ranked]
+    if len(rows) < 20:
+        seen = {item["songId"] for item in rows}
+        fallback_stmt = song_selection()
+        if seen:
+            fallback_stmt = fallback_stmt.where(Song.id.not_in(seen))
+        fallback = await _songs(
+            session, fallback_stmt.order_by(func.random()).limit(20 - len(rows))
+        )
+        rows.extend(fallback)
+    return rows
 
 
 async def list_styles(session):

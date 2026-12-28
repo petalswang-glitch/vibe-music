@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useState } from "react";
 import { Disc3, Download, Play } from "lucide-react";
 import { formatDuration } from "@/lib/format-duration";
@@ -7,15 +8,18 @@ import { downloadSong } from "@/lib/download-song";
 import { usePlayer } from "@/providers/player-provider";
 import type { Song } from "@/types/song";
 import { FavoriteButton } from "@/components/favorite-button";
+import { AddToPlaylistButton } from "@/components/add-to-playlist-button";
 import { AuthDialog } from "@/components/auth-dialog";
 import { useAuth } from "@/providers/auth-provider";
 
 export function SongTable({
   songs,
   offset = 0,
+  renderExtraActions,
 }: {
   songs: Song[];
   offset?: number;
+  renderExtraActions?: (song: Song, index: number) => ReactNode;
 }) {
   const playQueue = usePlayer((state) => state.playQueue);
   const currentId = usePlayer(
@@ -124,6 +128,7 @@ export function SongTable({
                       name={song.songName}
                       likeStatus={song.likeStatus}
                     />
+                    <AddToPlaylistButton songId={song.songId} songName={song.songName} />
                     <button
                       aria-label={`下载 ${song.songName}`}
                       title={!song.audioUrl ? "音频资源不可用" : "下载歌曲"}
@@ -134,6 +139,7 @@ export function SongTable({
                     >
                       <Download size={17} />
                     </button>
+                    {renderExtraActions?.(song, index)}
                   </div>
                 </td>
               </tr>

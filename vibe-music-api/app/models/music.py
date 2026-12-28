@@ -1,6 +1,18 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
-from sqlalchemy import BigInteger, Date, ForeignKey, Identity, Index, Integer, String, Text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -19,13 +31,36 @@ class Artist(Base):
     avatar_key: Mapped[str | None] = mapped_column(String(1024))
 
 
+class Album(Base):
+    __tablename__ = "tb_album"
+    __table_args__ = (
+        Index("uq_tb_album_artist_title", "artist_id", "title", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    artist_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tb_artist.id", ondelete="SET NULL", onupdate="CASCADE"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(255))
+    cover_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    cover_key: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    release_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    introduction: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class Song(Base):
     __tablename__ = "tb_song"
-    __table_args__ = (Index("ix_tb_song_artist_id", "artist_id"),)
+    __table_args__ = (
+        Index("ix_tb_song_artist_id", "artist_id"),
+        Index("ix_tb_song_album_id", "album_id"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     artist_id: Mapped[int] = mapped_column(
         ForeignKey("tb_artist.id", ondelete="CASCADE", onupdate="CASCADE")
+    )
+    album_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tb_album.id", ondelete="SET NULL", onupdate="CASCADE"), nullable=True
     )
     name: Mapped[str] = mapped_column(String(255))
     album: Mapped[str] = mapped_column(String(255))
@@ -38,6 +73,20 @@ class Song(Base):
     cover_key: Mapped[str | None] = mapped_column(String(1024))
     audio_key: Mapped[str | None] = mapped_column(String(1024))
     release_time: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class SongArtist(Base):
+    __tablename__ = "tb_song_artist"
+    __table_args__ = (Index("ix_tb_song_artist_artist_id", "artist_id"),)
+
+    song_id: Mapped[int] = mapped_column(
+        ForeignKey("tb_song.id", ondelete="CASCADE", onupdate="CASCADE"), primary_key=True
+    )
+    artist_id: Mapped[int] = mapped_column(
+        ForeignKey("tb_artist.id", ondelete="CASCADE", onupdate="CASCADE"), primary_key=True
+    )
+    role: Mapped[str] = mapped_column(String(32), default="primary", server_default="primary")
+    position: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
 
 class Style(Base):
@@ -61,6 +110,10 @@ class Genre(Base):
 
 class Playlist(Base):
     __tablename__ = "tb_playlist"
+    __table_args__ = (
+        Index("ix_tb_playlist_owner_id", "owner_id"),
+        CheckConstraint("visibility IN ('public', 'private')", name="ck_tb_playlist_visibility"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     title: Mapped[str] = mapped_column(String(255))
@@ -68,6 +121,17 @@ class Playlist(Base):
     introduction: Mapped[str | None] = mapped_column(Text)
     style: Mapped[str | None] = mapped_column(String(255))
     cover_key: Mapped[str | None] = mapped_column(String(1024))
+    owner_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tb_user.id", ondelete="CASCADE", onupdate="CASCADE"), nullable=True
+    )
+    visibility: Mapped[str] = mapped_column(String(16), default="public", server_default="public")
+    is_official: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    create_time: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    update_time: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
 
 
 class PlaylistBinding(Base):

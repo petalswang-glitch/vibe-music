@@ -49,7 +49,7 @@ def playlist_selection(query: PlaylistQuery | None = None):
         Playlist.id.label("playlist_id"),
         Playlist.title,
         Playlist.cover_url,
-    )
+    ).where(Playlist.visibility == "public")
     if query is not None:
         if query.title is not None:
             statement = statement.where(contains(Playlist.title, query.title))
@@ -140,10 +140,19 @@ async def song_detail(session: AsyncSession, song_id, *, user_id=None):
 
 async def playlist_detail(session: AsyncSession, playlist_id, *, user_id=None):
     result = await session.execute(
-        playlist_selection().add_columns(Playlist.introduction).where(Playlist.id == playlist_id)
+        select(
+            Playlist.id.label("playlist_id"),
+            Playlist.title,
+            Playlist.cover_url,
+            Playlist.introduction,
+            Playlist.owner_id,
+            Playlist.visibility,
+        ).where(Playlist.id == playlist_id)
     )
     row = result.mappings().first()
     if row is None:
+        return None
+    if row["visibility"] == "private" and row["owner_id"] != user_id:
         return None
     songs = await mappings(
         session,
@@ -156,7 +165,12 @@ async def playlist_detail(session: AsyncSession, playlist_id, *, user_id=None):
         .order_by(PlaylistBinding.position, Song.id),
     )
     return {
-        **dict(row),
+        "playlist_id": row["playlist_id"],
+        "title": row["title"],
+        "cover_url": row["cover_url"],
+        "introduction": row["introduction"],
+        "is_owner": user_id is not None and row["owner_id"] == user_id,
+        "visibility": row["visibility"],
         "songs": songs,
         "comments": await comments(session, playlist_id=playlist_id, user_id=user_id),
     }
