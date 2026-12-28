@@ -25,11 +25,14 @@ export function AdminSongForm({
   onSaved: () => Promise<void>;
 }) {
   const form = useRef<HTMLFormElement>(null);
+  const lrcInput = useRef<HTMLInputElement>(null);
+  const [lrcError, setLrcError] = useState<string | null>(null);
   const [values, setValues] = useState<SongValues>(() => ({
     songName: song?.songName ?? "",
     album: song?.album ?? "",
     releaseTime: song?.releaseTime ?? "",
     styles: song?.style?.split(",").filter(Boolean) ?? [],
+    lyric: song?.lyric ?? "",
   }));
   const mutation = useMutation({
     mutationFn: async () => {
@@ -155,6 +158,68 @@ export function AdminSongForm({
             ))}
           </div>
         </fieldset>
+        <div className="sm:col-span-2">
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor="admin-song-lyric" className="text-sm">
+              歌词（支持 LRC 时间轴或纯文本）
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                ref={lrcInput}
+                type="file"
+                accept=".lrc,.txt,text/plain"
+                className="sr-only"
+                onChange={async (event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file) return;
+                  if (file.size > 200 * 1024) {
+                    setLrcError("歌词文件不能超过 200KB");
+                    return;
+                  }
+                  const text = await file.text();
+                  if (text.length > 50000) {
+                    setLrcError("歌词内容不能超过 50000 个字符");
+                    return;
+                  }
+                  setLrcError(null);
+                  setValues((current) => ({ ...current, lyric: text }));
+                  mutation.reset();
+                }}
+              />
+              <button
+                type="button"
+                disabled={mutation.isPending}
+                onClick={() => lrcInput.current?.click()}
+                className="rounded border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50"
+              >
+                导入 .lrc 文件
+              </button>
+            </div>
+          </div>
+          <textarea
+            id="admin-song-lyric"
+            rows={6}
+            maxLength={50000}
+            value={values.lyric ?? ""}
+            disabled={mutation.isPending}
+            placeholder={"[00:00.00]示例第一句\n[00:04.50]示例第二句"}
+            onChange={(event) => {
+              setLrcError(null);
+              setValues((current) => ({ ...current, lyric: event.target.value }));
+              mutation.reset();
+            }}
+            className={`${field} font-mono text-xs leading-relaxed`}
+          />
+          {lrcError && (
+            <p role="alert" className="mt-1 text-xs text-destructive">
+              {lrcError}
+            </p>
+          )}
+          <span className="mt-1 block text-xs text-muted-foreground">
+            留空表示暂无歌词；前台详情页会自动解析时间轴并支持点击跳转
+          </span>
+        </div>
         <button type="submit" className="sr-only" tabIndex={-1}>
           保存歌曲
         </button>

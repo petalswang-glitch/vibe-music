@@ -16,6 +16,7 @@ export type SongValues = {
   album: string;
   releaseTime: string;
   styles: string[];
+  lyric?: string;
 };
 export const songStyles = [
   "节奏布鲁斯",
@@ -46,6 +47,9 @@ export function songPayload(
     album: values.album,
     releaseTime: values.releaseTime || null,
     style: values.styles.join(","),
+    ...(values.lyric !== undefined
+      ? { lyric: values.lyric.trim() ? values.lyric : null }
+      : {}),
     ...(songId === undefined ? { artistId } : { songId }),
   };
 }

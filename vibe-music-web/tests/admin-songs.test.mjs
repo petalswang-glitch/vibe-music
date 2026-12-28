@@ -35,3 +35,10 @@ test("an empty release date is explicitly cleared rather than omitted", () => {
   assert.equal(songPayload(values, 7).releaseTime, null);
   assert.equal(songPayload(values, 7, 11).releaseTime, null);
 });
+
+test("lyric payload passes text, clears blank strings, and omits when undefined", () => {
+  const base = { songName: "Test", album: "Album", releaseTime: "", styles: [] };
+  assert.equal("lyric" in songPayload(base, 7), false);
+  assert.equal(songPayload({ ...base, lyric: "[00:01.00]Hello" }, 7).lyric, "[00:01.00]Hello");
+  assert.equal(songPayload({ ...base, lyric: "   " }, 7, 11).lyric, null);
+});

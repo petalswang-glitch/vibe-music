@@ -92,7 +92,7 @@ async def test_add_update_styles_preserves_duplicates_and_partial_semantics(
                 "songId": row.id,
                 "album": "Changed",
                 "coverUrl": "/media/evil",
-                "lyric": "not editable",
+                "lyric": "[00:01.00]Editable",
             },
             headers=headers,
         )
@@ -103,7 +103,7 @@ async def test_add_update_styles_preserves_duplicates_and_partial_semantics(
         and row.name == payload["songName"]
         and row.style == payload["style"]
         and row.cover_url is None
-        and row.lyric is None
+        and row.lyric == "[00:01.00]Editable"
     )
     assert (
         await session.scalar(select(func.count()).select_from(Genre).where(Genre.song_id == row.id))
@@ -415,3 +415,47 @@ async def test_delete_failure_rolls_back_before_cleanup(account, catalogue, monk
         )
         == identity
     )
+
+
+async def test_admin_song_add_update_and_preserve_lyric(account, admin, catalogue):
+    headers = bearer(await login(account, admin))
+    client = account["client"]
+    session = account["session"]
+    artist_id = catalogue["artist"].id
+
+    added = await client.post(
+        "/admin/addSong",
+        headers=headers,
+        json={
+            "artistId": artist_id,
+            "songName": "Lyric Demo",
+            "album": "Demo Album",
+            "style": "",
+            "lyric": "[00:01.00]First line",
+        },
+    )
+    assert added.json()["code"] == 0
+    song_id = await session.scalar(select(Song.id).where(Song.name == "Lyric Demo"))
+    assert await session.scalar(select(Song.lyric).where(Song.id == song_id)) == (
+        "[00:01.00]First line"
+    )
+
+    # Omitting lyric must preserve the stored lyric.
+    kept = await client.put(
+        "/admin/updateSong",
+        headers=headers,
+        json={"songId": song_id, "songName": "Lyric Demo v2", "style": ""},
+    )
+    assert kept.json()["code"] == 0
+    assert await session.scalar(select(Song.lyric).where(Song.id == song_id)) == (
+        "[00:01.00]First line"
+    )
+
+    # Sending blank lyric clears it to NULL.
+    cleared = await client.put(
+        "/admin/updateSong",
+        headers=headers,
+        json={"songId": song_id, "lyric": "   ", "style": ""},
+    )
+    assert cleared.json()["code"] == 0
+    assert await session.scalar(select(Song.lyric).where(Song.id == song_id)) is None

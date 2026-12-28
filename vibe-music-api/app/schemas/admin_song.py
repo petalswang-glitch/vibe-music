@@ -25,6 +25,7 @@ class SongAdd(ApiModel):
     album: str = Field(min_length=1, max_length=255)
     style: str | None = Field(default=None, max_length=255)
     release_time: date | None = None
+    lyric: str | None = Field(default=None, max_length=50000)
 
 
 class SongUpdate(ApiModel):
@@ -34,6 +35,7 @@ class SongUpdate(ApiModel):
     album: str | None = Field(default=None, min_length=1, max_length=255)
     style: str | None = Field(default=None, max_length=255)
     release_time: date | None = None
+    lyric: str | None = Field(default=None, max_length=50000)
 
 
 class ManagedSong(ApiModel):

@@ -26,6 +26,7 @@ import { useAuth } from "@/providers/auth-provider";
 import { viewerKey } from "@/lib/favorite-cache";
 import { FavoriteButton } from "@/components/favorite-button";
 import { CommunityComments } from "@/components/community-comments";
+import { LyricView } from "@/components/lyric-view";
 
 type SongDetail = Song & { lyric: string | null; comments: Comment[] };
 const clockFormat = new Intl.DateTimeFormat("zh-CN", {
@@ -50,6 +51,7 @@ export function PlayerDetail({
   const song = state.queue[state.currentIndex];
   const dialog = useRef<HTMLDialogElement>(null);
   const [clock, setClock] = useState(() => clockFormat.format(new Date()));
+  const [rightTab, setRightTab] = useState<"lyrics" | "comments">("lyrics");
   const detail = useQuery({
     queryKey: ["song", "detail", song?.songId, viewerKey(user?.userId)],
     queryFn: ({ signal }) =>
@@ -209,7 +211,7 @@ export function PlayerDetail({
             </p>
           )}
         </section>
-        <section aria-label="歌曲评论" className="min-w-0">
+        <section aria-label="歌词与评论" className="min-w-0">
           {detail.isPending && song ? (
             <p
               role="status"
@@ -228,12 +230,54 @@ export function PlayerDetail({
               </button>
             </div>
           ) : detail.data && song ? (
-            <CommunityComments
-              key={`song-${song.songId}-${user?.userId ?? "anonymous"}`}
-              kind="song"
-              id={song.songId}
-              comments={comments}
-            />
+            <div>
+              <div
+                role="tablist"
+                aria-label="歌曲详情视图"
+                className="mb-5 inline-flex rounded-lg border bg-muted/40 p-1"
+              >
+                <button
+                  role="tab"
+                  type="button"
+                  aria-selected={rightTab === "lyrics"}
+                  onClick={() => setRightTab("lyrics")}
+                  className={`rounded-md px-4 py-1.5 text-sm font-medium transition ${
+                    rightTab === "lyrics"
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  歌词
+                </button>
+                <button
+                  role="tab"
+                  type="button"
+                  aria-selected={rightTab === "comments"}
+                  onClick={() => setRightTab("comments")}
+                  className={`rounded-md px-4 py-1.5 text-sm font-medium transition ${
+                    rightTab === "comments"
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  评论 · {comments.length}
+                </button>
+              </div>
+              {rightTab === "lyrics" ? (
+                <LyricView
+                  lyric={detail.data.lyric}
+                  currentTime={state.currentTime}
+                  onSeek={state.seek}
+                />
+              ) : (
+                <CommunityComments
+                  key={`song-${song.songId}-${user?.userId ?? "anonymous"}`}
+                  kind="song"
+                  id={song.songId}
+                  comments={comments}
+                />
+              )}
+            </div>
           ) : (
             <p className="py-10 text-center text-sm text-muted-foreground">
               暂无歌曲信息

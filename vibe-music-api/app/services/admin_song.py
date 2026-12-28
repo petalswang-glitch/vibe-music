@@ -68,6 +68,7 @@ async def add(session, body):
         album=body.album,
         style=body.style,
         release_time=body.release_time,
+        lyric=body.lyric if body.lyric and body.lyric.strip() else None,
     )
     session.add(row)
     await session.flush()
@@ -102,6 +103,8 @@ async def edit(session, body):
             setattr(row, target, value)
     if "release_time" in body.model_fields_set:
         row.release_time = body.release_time
+    if "lyric" in body.model_fields_set:
+        row.lyric = body.lyric if body.lyric and body.lyric.strip() else None
     # Original updateSong clears/rebuilds mappings even when style is omitted.
     await genres(session, row.id, body.style)
     await session.commit()
