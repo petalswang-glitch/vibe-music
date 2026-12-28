@@ -1,3 +1,5 @@
+# Local editor settings (machine-specific database connections)
+.vscode/
 .idea
 others
 
@@ -25,10 +27,9 @@ others
 /.cache/
 /.backups/
 *.baiduyun.p.downloading
-# Local project learning documents (never commit to GitHub)
-/docs/项目学习/
-# Local optimization notes
-/docs/优化方案.md
+# Local docs (keep tracked runtime guide only)
+/docs/*
+!/docs/guide/
 
 # Local dataset, import reports and working notes
 /datasets/
