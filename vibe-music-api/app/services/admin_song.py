@@ -134,6 +134,10 @@ async def store_file(session, request, row, stream, size, *, audio=False, durati
         raise HTTPException(502, "媒体上传失败，请稍后重试") from None
     if audio:
         row.audio_key, row.audio_url, row.duration = key, f"/media/{key}", duration
+        try:
+            row.duration_ms = round(float(duration) * 1000) if duration else None
+        except ValueError:
+            row.duration_ms = None
     else:
         row.cover_key, row.cover_url = key, f"/media/{key}"
     try:

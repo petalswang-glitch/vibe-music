@@ -24,7 +24,11 @@ class Settings(BaseSettings):
     minio_bucket: str = "vibe-music-data"
     minio_region: str = "us-east-1"
     auth_secret: SecretStr | None = None
+    otp_hmac_secret: SecretStr | None = None
     auth_token_seconds: int = Field(default=21600, gt=0)
+    refresh_token_seconds: int = Field(default=604800, gt=0)
+    cookie_secure: bool | None = None
+    trusted_proxies: list[str] = []
     smtp_host: str = "127.0.0.1"
     smtp_port: int = 21025
     smtp_from: str = "Vibe Music <noreply@vibe.example>"
@@ -52,6 +56,8 @@ class Settings(BaseSettings):
     def validate_auth_secret(self):
         if self.auth_secret is not None and len(self.auth_secret.get_secret_value()) < 32:
             raise ValueError("AUTH_SECRET must contain at least 32 characters")
+        if self.otp_hmac_secret is not None and len(self.otp_hmac_secret.get_secret_value()) < 32:
+            raise ValueError("OTP_HMAC_SECRET must contain at least 32 characters")
         if self.app_env != "development" and self.auth_secret is None:
             raise ValueError("AUTH_SECRET is required outside development")
         return self

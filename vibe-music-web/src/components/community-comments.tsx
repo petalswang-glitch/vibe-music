@@ -16,7 +16,7 @@ import type { Comment } from "@/types/catalogue";
 
 type Action =
   | { type: "add"; content: string }
-  | { type: "like" | "delete"; id: number };
+  | { type: "like" | "unlike" | "delete"; id: number };
 
 export function CommunityComments({
   kind,
@@ -46,11 +46,17 @@ export function CommunityComments({
           },
         );
       } else {
-        const url = `/comment/${action.type === "like" ? "likeComment" : "deleteComment"}/${action.id}`;
-        const { data } =
+        const endpoint =
           action.type === "like"
-            ? await apiClient.patch(url)
-            : await apiClient.delete(url);
+            ? "likeComment"
+            : action.type === "unlike"
+              ? "cancelLikeComment"
+              : "deleteComment";
+        const url = `/comment/${endpoint}/${action.id}`;
+        const { data } =
+          action.type === "delete"
+            ? await apiClient.delete(url)
+            : await apiClient.patch(url);
         if (data.code !== 0) throw new Error(data.message);
       }
       return { revision, action };
@@ -63,7 +69,9 @@ export function CommunityComments({
             ? "评论发布成功"
             : action.type === "like"
               ? "点赞成功"
-              : "删除成功",
+              : action.type === "unlike"
+                ? "已取消点赞"
+                : "删除成功",
         );
       }
       await refreshComments(client, kind, id);
@@ -167,12 +175,18 @@ export function CommunityComments({
                     )}
                     <button
                       type="button"
-                      aria-label={`点赞评论 ${comment.commentId}`}
+                      aria-pressed={Boolean(comment.likedByMe)}
+                      aria-label={`${comment.likedByMe ? "取消点赞" : "点赞"}评论 ${comment.commentId}`}
                       disabled={!ready || mutation.isPending}
                       onClick={() =>
-                        act({ type: "like", id: comment.commentId })
+                        act({
+                          type: comment.likedByMe ? "unlike" : "like",
+                          id: comment.commentId,
+                        })
                       }
-                      className="inline-flex items-center gap-1 rounded p-1 hover:text-primary disabled:opacity-40"
+                      className={`inline-flex items-center gap-1 rounded p-1 hover:text-primary disabled:opacity-40 ${
+                        comment.likedByMe ? "font-medium text-primary" : ""
+                      }`}
                     >
                       <span>{comment.likeCount ?? 0}</span>
                       <ThumbsUp size={14} />

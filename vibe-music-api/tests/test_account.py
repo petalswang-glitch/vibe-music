@@ -130,6 +130,8 @@ async def login(account, password=PASSWORD, email=None):
     )
     assert response.status_code == 200
     assert response.json()["code"] == 0, response.json()["message"]
+    # Clear auto-stored cookies so Bearer-based tests explicitly test unauthenticated calls.
+    account["client"].cookies.clear()
     return response.json()["data"]
 
 
@@ -230,7 +232,7 @@ async def test_reset_password_revokes_all_sessions_and_rejects_old_password(acco
                 "password": PASSWORD,
             },
         )
-    ).json()["message"] == "密码错误"
+    ).json()["message"] == "邮箱或密码错误"
     await login(account, NEW_PASSWORD)
 
 

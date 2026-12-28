@@ -30,7 +30,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return song && token ? { songId: song.songId, token, revision: state.loadRevision } : null;
     }, async (songId, token) => {
       const response = await fetch(`/api/song/${songId}/listen`, {
-        method: "POST", headers: { Authorization: `Bearer ${token}` },
+        method: "POST",
+        credentials: "include",
+        headers: { Authorization: `Bearer ${token}` },
       });
       if (response.status === 401 && getBrowserToken() === token) {
         window.dispatchEvent(new Event("vibe-auth-expired"));

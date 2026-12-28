@@ -15,4 +15,4 @@ class UserAgentConfig(Base):
     provider: Mapped[str] = mapped_column(String(20))
     model_name: Mapped[str] = mapped_column(String(200))
     encrypted_key: Mapped[str] = mapped_column(Text)
-    update_time: Mapped[datetime] = mapped_column(DateTime(timezone=False))
+    update_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))

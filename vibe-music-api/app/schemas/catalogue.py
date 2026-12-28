@@ -41,6 +41,7 @@ class CommentView(ApiModel):
     content: str
     create_time: date
     like_count: int | None
+    liked_by_me: bool = False
 
 
 class SongDetailView(SongView):

@@ -31,6 +31,7 @@ class Song(Base):
     album: Mapped[str] = mapped_column(String(255))
     lyric: Mapped[str | None] = mapped_column(Text)
     duration: Mapped[str | None] = mapped_column(String(10))
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     style: Mapped[str | None] = mapped_column(String(255))
     cover_url: Mapped[str | None] = mapped_column(String(255))
     audio_url: Mapped[str | None] = mapped_column(String(255))
@@ -79,3 +80,4 @@ class PlaylistBinding(Base):
     song_id: Mapped[int] = mapped_column(
         ForeignKey("tb_song.id", ondelete="CASCADE", onupdate="RESTRICT"), primary_key=True
     )
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

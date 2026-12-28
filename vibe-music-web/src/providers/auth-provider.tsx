@@ -15,6 +15,7 @@ import {
   authStorageKey,
   getApi,
   postApi,
+  refreshBrowserSession,
   setBrowserToken,
   type ApiResult,
 } from "@/lib/api-client";
@@ -107,29 +108,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener("vibe-auth-expired", expired);
     async function restore() {
-      let token: string | null = null;
+      // Remove legacy localStorage JWTs; persistent auth now lives in HttpOnly cookies.
       try {
-        token = localStorage.getItem(authStorageKey);
+        localStorage.removeItem(authStorageKey);
       } catch {
-        /* Continue without storage. */
-      }
-      setBrowserToken(token);
-      if (!token) {
-        if (!stopped) setReady(true);
-        return;
+        /* Optional storage cleanup. */
       }
       try {
+        const refreshed = await refreshBrowserSession();
+        if (!refreshed || stopped || current !== revision.current) return;
         const profile = await getApi<UserInfo>(
           "/user/getUserInfo",
           controller.signal,
         );
         if (!stopped && current === revision.current) setUser(profile);
-      } catch (cause) {
+      } catch {
         if (!stopped && current === revision.current) {
-          // Keep stored credentials for a reload/retry, but anonymous queries
-          // must not send an unverified token under an anonymous cache key.
           setBrowserToken(null);
-          setError(authError(cause, "暂时无法验证登录状态，请重新登录"));
         }
       } finally {
         if (!stopped) setReady(true);
@@ -161,9 +156,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (current !== revision.current) return;
       setBrowserToken(token);
       try {
-        localStorage.setItem(authStorageKey, token);
+        localStorage.removeItem(authStorageKey);
       } catch {
-        /* Memory session still works. */
+        /* Keep token in memory only; HttpOnly cookies persist across reloads. */
       }
       setUser(profile);
       setReady(true);

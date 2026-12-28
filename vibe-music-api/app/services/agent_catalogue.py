@@ -2,8 +2,8 @@
 
 from sqlalchemy import func, or_, select
 
-from app.models import Artist, Song, Style
-from app.repositories.catalogue import contains, song_selection
+from app.models import Artist, Genre, Song, Style
+from app.repositories.catalogue import contains, equivalent, song_selection
 from app.schemas.catalogue import RecommendedSongView
 
 
@@ -32,10 +32,21 @@ async def search_songs(session, keyword: str | None):
 
 
 async def recommend_songs_by_style(session, style: str | None):
-    if style is None:
+    if style is None or not style.strip():
         return []
-    # Source tool filters the display string, not Genre IDs or a user's favorites.
-    statement = song_selection().where(contains(Song.style, style)).order_by(Song.id).limit(10)
+    # Unified source of truth with main recommendation engine: query tb_genre + tb_style.
+    statement = (
+        song_selection()
+        .where(
+            Song.id.in_(
+                select(Genre.song_id)
+                .join(Style, Style.id == Genre.style_id)
+                .where(equivalent(Style.name, style.strip()))
+            )
+        )
+        .order_by(Song.id)
+        .limit(10)
+    )
     return await _songs(session, statement)
 
 

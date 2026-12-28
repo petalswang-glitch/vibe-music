@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import delete, func, literal, select
 from sqlalchemy.exc import IntegrityError
@@ -30,7 +30,7 @@ async def change(session: AsyncSession, user_id: int, target_id: int, *, kind: i
                 type=kind,
                 song_id=target_id if kind == 0 else None,
                 playlist_id=target_id if kind == 1 else None,
-                create_time=datetime.now(),
+                create_time=datetime.now(UTC),
             )
         )
     try:

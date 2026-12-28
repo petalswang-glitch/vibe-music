@@ -1,6 +1,7 @@
 """Small Redis guards shared by all workers; client headers never define identity."""
 
 import hashlib
+import ipaddress
 import math
 import secrets
 import unicodedata
@@ -36,8 +37,41 @@ def guard_key(bucket: str, identity: str) -> str:
     return f"guard:v1:{bucket}:{digest}"
 
 
+def _in_trusted_proxies(raw_ip: str, networks: list) -> bool:
+    try:
+        addr = ipaddress.ip_address(raw_ip)
+    except ValueError:
+        return False
+    return any(addr in network for network in networks)
+
+
 def peer(request) -> str:
-    return request.client.host if request.client else "unknown"
+    direct = request.client.host if request.client else "unknown"
+    settings = getattr(getattr(request, "app", None), "state", None)
+    configured = getattr(getattr(settings, "settings", None), "trusted_proxies", None) or []
+    if not configured or direct == "unknown":
+        return direct
+    networks = []
+    for entry in configured:
+        try:
+            networks.append(ipaddress.ip_network(entry, strict=False))
+        except ValueError:
+            continue
+    if not networks or not _in_trusted_proxies(direct, networks):
+        return direct
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if not forwarded:
+        return direct
+    # Walk from right to left so a client cannot spoof leftmost X-Forwarded-For values.
+    candidates = [part.strip() for part in forwarded.split(",") if part.strip()]
+    for ip_str in reversed(candidates):
+        try:
+            ipaddress.ip_address(ip_str)
+        except ValueError:
+            continue
+        if not _in_trusted_proxies(ip_str, networks):
+            return ip_str
+    return direct
 
 
 async def window(redis, bucket: str, identity: str, limit: int, seconds: int):

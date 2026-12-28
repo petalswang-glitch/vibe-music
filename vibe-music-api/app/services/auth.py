@@ -1,18 +1,40 @@
 import hashlib
 import hmac
+import json
 import secrets
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 
 import aiosmtplib
 import jwt
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import BusinessError, credential_version
 from app.models import User
+
+ACCESS_COOKIE = "vibe_access"
+REFRESH_COOKIE = "vibe_refresh"
+
+CONSUME_REFRESH = """
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 'MISSING' end
+if redis.call('EXISTS', KEYS[2]) == 1 then return 'REVOKED' end
+local ok, data = pcall(cjson.decode, raw)
+if not ok then return 'INVALID' end
+if data['used'] then
+  redis.call('SET', KEYS[2], '1', 'EX', ARGV[1])
+  redis.call('DEL', KEYS[1])
+  return 'REUSED'
+end
+data['used'] = true
+local ttl = redis.call('TTL', KEYS[1])
+if ttl < 1 then ttl = tonumber(ARGV[1]) end
+redis.call('SET', KEYS[1], cjson.encode(data), 'EX', ttl)
+return raw
+"""
 
 CONSUME_CODE = """
 local current = redis.call('GET', KEYS[1])
@@ -32,14 +54,41 @@ def email_key(email: str) -> str:
     return hashlib.sha256(email.lower().encode()).hexdigest()
 
 
+def _otp_key(request: Request) -> bytes:
+    configured = request.app.state.settings.otp_hmac_secret
+    if configured is not None:
+        return configured.get_secret_value().encode()
+    # Domain-separate OTP HMAC from JWT signing when no dedicated secret is configured.
+    return hmac.new(
+        request.app.state.auth_secret.encode(),
+        b"vibe-music:otp-hmac-key:v1",
+        hashlib.sha256,
+    ).digest()
+
+
 def code_digest(request: Request, email: str, code: str) -> str:
     return hmac.new(
-        request.app.state.auth_secret.encode(), f"{email.lower()}:{code}".encode(), hashlib.sha256
+        _otp_key(request), f"{email.lower()}:{code}".encode(), hashlib.sha256
     ).hexdigest()
 
 
 def session_key(user_id: int, jti: str) -> str:
     return f"auth:session:ROLE_USER:{user_id}:{jti}"
+
+
+def refresh_key(jti: str) -> str:
+    return f"auth:refresh:v1:{jti}"
+
+
+def refresh_family_revoked_key(family_id: str) -> str:
+    return f"auth:refresh-revoked:v1:{family_id}"
+
+
+def cookie_is_secure(request: Request) -> bool:
+    settings = request.app.state.settings
+    if settings.cookie_secure is not None:
+        return settings.cookie_secure
+    return settings.app_env != "development"
 
 
 async def send_code(request: Request, email: str):
@@ -114,9 +163,119 @@ async def issue_token(request: Request, user: User) -> str:
     return token
 
 
-async def authenticate(request: Request, session: AsyncSession) -> tuple[User, str]:
+def set_auth_cookies(
+    response: Response, request: Request, access_token: str, refresh_token: str
+) -> None:
+    settings = request.app.state.settings
+    secure = cookie_is_secure(request)
+    response.set_cookie(
+        ACCESS_COOKIE,
+        access_token,
+        max_age=settings.auth_token_seconds,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        path="/",
+    )
+    response.set_cookie(
+        REFRESH_COOKIE,
+        refresh_token,
+        max_age=settings.refresh_token_seconds,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        path="/",
+    )
+
+
+def clear_auth_cookies(response: Response, request: Request) -> None:
+    secure = cookie_is_secure(request)
+    for name in (ACCESS_COOKIE, REFRESH_COOKIE):
+        response.delete_cookie(name, httponly=True, samesite="lax", secure=secure, path="/")
+
+
+async def issue_refresh_token(
+    request: Request, user: User, *, family_id: str | None = None
+) -> str:
+    ttl = request.app.state.settings.refresh_token_seconds
+    jti = secrets.token_urlsafe(32)
+    family = family_id or secrets.token_urlsafe(16)
+    record = {
+        "userId": user.id,
+        "familyId": family,
+        "credVer": credential_version(user.password),
+        "used": False,
+    }
+    await request.app.state.redis.set(refresh_key(jti), json.dumps(record), ex=ttl)
+    return f"{family}.{jti}"
+
+
+async def revoke_refresh_cookie(request: Request) -> None:
+    raw = request.cookies.get(REFRESH_COOKIE)
+    if not raw or "." not in raw:
+        return
+    family, jti = raw.split(".", 1)
+    ttl = request.app.state.settings.refresh_token_seconds
+    try:
+        async with request.app.state.redis.pipeline(transaction=True) as pipe:
+            pipe.delete(refresh_key(jti))
+            pipe.set(refresh_family_revoked_key(family), "1", ex=ttl)
+            await pipe.execute()
+    except RedisError:
+        pass
+
+
+async def rotate_refresh_token(
+    request: Request, session: AsyncSession
+) -> tuple[User, str, str]:
+    raw = request.cookies.get(REFRESH_COOKIE, "")
+    if not raw or "." not in raw:
+        raise HTTPException(401, "会话过期，请重新登录")
+    family, jti = raw.split(".", 1)
+    if not family or not jti:
+        raise HTTPException(401, "会话过期，请重新登录")
+    ttl = request.app.state.settings.refresh_token_seconds
+    try:
+        outcome = await request.app.state.redis.eval(
+            CONSUME_REFRESH,
+            2,
+            refresh_key(jti),
+            refresh_family_revoked_key(family),
+            ttl,
+        )
+    except RedisError:
+        raise HTTPException(503, "会话服务暂时不可用") from None
+    text = outcome.decode() if isinstance(outcome, bytes) else str(outcome)
+    if text in {"MISSING", "REVOKED", "INVALID", "REUSED"}:
+        raise HTTPException(401, "会话过期，请重新登录")
+    try:
+        data = json.loads(text)
+        user_id = data["userId"]
+        cred_ver = data["credVer"]
+        stored_family = data["familyId"]
+        if type(user_id) is not int or user_id < 1 or stored_family != family:
+            raise ValueError("invalid refresh record")
+    except (ValueError, TypeError, KeyError):
+        raise HTTPException(401, "会话过期，请重新登录") from None
+    user = await session.scalar(select(User).where(User.id == user_id))
+    if not user or cred_ver != credential_version(user.password):
+        raise HTTPException(401, "会话过期，请重新登录")
+    if user.status != 0:
+        raise HTTPException(403, "账号被锁定")
+    access_token = await issue_token(request, user)
+    new_refresh = await issue_refresh_token(request, user, family_id=family)
+    return user, access_token, new_refresh
+
+
+def _extract_token(request: Request) -> str:
     value = request.headers.get("authorization", "")
-    token = value[7:] if value.lower().startswith("bearer ") else value
+    if value:
+        return value[7:] if value.lower().startswith("bearer ") else value
+    return request.cookies.get(ACCESS_COOKIE, "")
+
+
+async def authenticate(request: Request, session: AsyncSession) -> tuple[User, str]:
+    token = _extract_token(request)
     if not token:
         raise HTTPException(401, "未登录，请先登录")
     try:
@@ -147,7 +306,7 @@ async def authenticate(request: Request, session: AsyncSession) -> tuple[User, s
 
 
 async def optional_user_id(request: Request, session: AsyncSession) -> int | None:
-    if not request.headers.get("authorization"):
+    if not request.headers.get("authorization") and not request.cookies.get(ACCESS_COOKIE):
         return None
     try:
         user, _ = await authenticate(request, session)

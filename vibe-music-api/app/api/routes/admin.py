@@ -5,7 +5,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.limits import login_limits
-from app.core.security import BusinessError, hash_password, verify_password
+from app.core.security import BusinessError, dummy_verify, hash_password, verify_password
 from app.db.session import get_session
 from app.models import Admin, Feedback
 from app.repositories import catalogue as repository
@@ -32,10 +32,11 @@ async def login(body: AdminLogin, request: Request, session: Session):
         select(Admin).where(Admin.username == body.username).with_for_update()
     )
     if admin is None:
-        raise BusinessError("用户名错误")
+        await dummy_verify(body.password)
+        raise BusinessError("用户名或密码错误")
     valid, upgrade = await verify_password(body.password, admin.password)
     if not valid:
-        raise BusinessError("密码错误")
+        raise BusinessError("用户名或密码错误")
     if upgrade:
         admin.password = await hash_password(body.password)
     await session.commit()

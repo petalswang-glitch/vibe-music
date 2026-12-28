@@ -99,7 +99,7 @@ async def test_song_favorites_filter_order_and_do_not_join_other_users(account, 
                 user_id=other.id, type=0, song_id=first.id, create_time=now + timedelta(days=1)
             ),
             Favorite(
-                user_id=other.id, type=0, song_id=first.id, create_time=now + timedelta(days=2)
+                user_id=other.id, type=0, song_id=second.id, create_time=now + timedelta(days=2)
             ),
         ]
     )
@@ -114,7 +114,10 @@ async def test_song_favorites_filter_order_and_do_not_join_other_users(account, 
     other_page = (
         await client.post("/favorite/getFavoriteSongs", json=body, headers=bearer(other_token))
     ).json()["data"]
-    assert other_page["total"] == 1 and len(other_page["items"]) == 1
+    assert other_page["total"] == 2 and [row["songId"] for row in other_page["items"]] == [
+        second.id,
+        first.id,
+    ]
     filtered = (
         await client.post(
             "/favorite/getFavoriteSongs",

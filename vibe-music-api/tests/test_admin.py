@@ -1,5 +1,5 @@
 import hashlib
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import jwt
@@ -88,7 +88,7 @@ async def test_admin_user_roles_cannot_cross_boundaries(account, admin):
     ).status_code == 403
     assert (
         await account["client"].post(
-            "/feedback/addFeedback", params={"content": "wrong role"}, headers=bearer(token)
+            "/feedback/addFeedback", json={"content": "wrong role"}, headers=bearer(token)
         )
     ).status_code == 403
     # Logging out admin does not revoke the ordinary user's independent session.
@@ -101,8 +101,8 @@ async def test_admin_user_roles_cannot_cross_boundaries(account, admin):
 async def test_invalid_credentials_validation_and_no_admin_registration(account, admin):
     client = account["client"]
     for body, expected in [
-        ({"username": "missing_admin", "password": PASSWORD}, "用户名错误"),
-        ({"username": admin.username, "password": "Wrong1234!"}, "密码错误"),
+        ({"username": "missing_admin", "password": PASSWORD}, "用户名或密码错误"),
+        ({"username": admin.username, "password": "Wrong1234!"}, "用户名或密码错误"),
         ({"username": "x", "password": PASSWORD}, "用户名格式不正确"),
         ({"username": admin.username, "password": "12345678"}, "密码格式不正确"),
         ({"username": admin.username}, "密码不能为空"),
@@ -132,7 +132,7 @@ async def test_feedback_contract_filter_order_empty_and_deletion(account, admin)
     token = await login(account, admin)
     headers = bearer(token)
     session, client = account["session"], account["client"]
-    now = datetime.now().replace(microsecond=0)
+    now = datetime.now(UTC).replace(microsecond=0)
     rows = [
         Feedback(
             user_id=account["user"].id, feedback=value, create_time=now + timedelta(seconds=index)

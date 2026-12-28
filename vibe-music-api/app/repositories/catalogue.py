@@ -1,7 +1,7 @@
 from sqlalchemy import Date, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Artist, Banner, Comment, Playlist, PlaylistBinding, Song, User
+from app.models import Artist, Banner, Comment, CommentLike, Playlist, PlaylistBinding, Song, User
 from app.schemas.catalogue import ArtistQuery, PlaylistQuery
 
 
@@ -74,13 +74,13 @@ async def mappings(session: AsyncSession, statement):
     return [dict(row) for row in result.mappings()]
 
 
-async def comments(session: AsyncSession, *, song_id=None, playlist_id=None):
+async def comments(session: AsyncSession, *, song_id=None, playlist_id=None, user_id=None):
     condition = (
         (Comment.type == 0) & (Comment.song_id == song_id)
         if song_id is not None
         else ((Comment.type == 1) & (Comment.playlist_id == playlist_id))
     )
-    return await mappings(
+    rows = await mappings(
         session,
         select(
             Comment.id.label("comment_id"),
@@ -94,6 +94,17 @@ async def comments(session: AsyncSession, *, song_id=None, playlist_id=None):
         .where(condition)
         .order_by(Comment.id),
     )
+    liked_ids: set[int] = set()
+    if user_id is not None and rows:
+        liked_ids = set(
+            await session.scalars(
+                select(CommentLike.comment_id).where(
+                    CommentLike.user_id == user_id,
+                    CommentLike.comment_id.in_([row["comment_id"] for row in rows]),
+                )
+            )
+        )
+    return [{**row, "liked_by_me": row["comment_id"] in liked_ids} for row in rows]
 
 
 async def artist_detail(session: AsyncSession, artist_id):
@@ -117,17 +128,17 @@ async def artist_detail(session: AsyncSession, artist_id):
     return {**dict(row), "songs": songs}
 
 
-async def song_detail(session: AsyncSession, song_id):
+async def song_detail(session: AsyncSession, song_id, *, user_id=None):
     result = await session.execute(
         song_selection().add_columns(Song.lyric).where(Song.id == song_id)
     )
     row = result.mappings().first()
     if row is None:
         return None
-    return {**dict(row), "comments": await comments(session, song_id=song_id)}
+    return {**dict(row), "comments": await comments(session, song_id=song_id, user_id=user_id)}
 
 
-async def playlist_detail(session: AsyncSession, playlist_id):
+async def playlist_detail(session: AsyncSession, playlist_id, *, user_id=None):
     result = await session.execute(
         playlist_selection().add_columns(Playlist.introduction).where(Playlist.id == playlist_id)
     )
@@ -142,12 +153,12 @@ async def playlist_detail(session: AsyncSession, playlist_id):
             PlaylistBinding.song_id == Song.id,
         )
         .where(PlaylistBinding.playlist_id == playlist_id)
-        .order_by(Song.id),
+        .order_by(PlaylistBinding.position, Song.id),
     )
     return {
         **dict(row),
         "songs": songs,
-        "comments": await comments(session, playlist_id=playlist_id),
+        "comments": await comments(session, playlist_id=playlist_id, user_id=user_id),
     }
 
 

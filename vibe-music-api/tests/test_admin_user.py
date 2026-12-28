@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
@@ -48,7 +48,7 @@ async def test_user_list_filters_allowlist_enum_date_and_order(account, admin):
     token = await login(account, admin)
     user = account["user"]
     user.phone = "13800138000"
-    now = datetime.now().replace(microsecond=0)
+    now = datetime.now(UTC).replace(microsecond=0)
     user.create_time = now
     other = User(
         username="other" + account["tag"],
@@ -83,7 +83,7 @@ async def test_user_list_filters_allowlist_enum_date_and_order(account, admin):
         "updateTime",
         "userStatus",
     }
-    assert rows[0]["updateTime"] == now.isoformat()
+    assert rows[0]["updateTime"] == now.isoformat().replace("+00:00", "Z")
     filtered = (
         await client.post(
             "/admin/getAllUsers",

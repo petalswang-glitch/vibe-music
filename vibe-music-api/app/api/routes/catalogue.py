@@ -59,7 +59,7 @@ async def recommended_playlists(request: Request, response: Response, session: S
 @router.get("/playlist/getPlaylistDetail/{id}", response_model=Result[PlaylistDetailView | None])
 async def playlist_detail(id: int, request: Request, response: Response, session: Session):
     user_id = await optional_user_id(request, session)
-    result = await service.playlist_detail(session, id)
+    result = await service.playlist_detail(session, id, user_id=user_id)
     if result.data:
         await mark_songs(session, user_id, result.data.songs)
         result.data.like_status = await playlist_liked(session, user_id, id)
@@ -81,7 +81,7 @@ async def recommended_songs(request: Request, response: Response, session: Sessi
 @router.get("/song/getSongDetail/{id}", response_model=Result[SongDetailView | None])
 async def song_detail(id: int, request: Request, response: Response, session: Session):
     user_id = await optional_user_id(request, session)
-    result = await service.song_detail(session, id)
+    result = await service.song_detail(session, id, user_id=user_id)
     if result.data:
         await mark_songs(session, user_id, [result.data])
     response.headers["Cache-Control"] = "private, no-store"

@@ -1,9 +1,16 @@
-import axios from "axios";
+import axios, { type InternalAxiosRequestConfig } from "axios";
 
-export const apiClient = axios.create({ baseURL: "/api", timeout: 10_000 });
+export const apiClient = axios.create({
+  baseURL: "/api",
+  timeout: 10_000,
+  withCredentials: true,
+});
 export const authStorageKey = "vibe-music-session-v1";
 let browserToken: string | null = null;
 let browserSessionRevision = 0;
+let refreshPromise: Promise<string | null> | null = null;
+
+type RetriableConfig = InternalAxiosRequestConfig & { _retriedAfterRefresh?: boolean };
 
 export function getBrowserSessionRevision() {
   return browserSessionRevision;
@@ -20,6 +27,26 @@ export function setBrowserToken(value: string | null) {
   browserToken = value;
 }
 
+export async function refreshBrowserSession(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  if (!refreshPromise) {
+    refreshPromise = apiClient
+      .post<ApiResult<string>>("/user/refresh")
+      .then(({ data }) => {
+        if (data.code !== 0 || typeof data.data !== "string" || !data.data) {
+          return null;
+        }
+        setBrowserToken(data.data);
+        return data.data;
+      })
+      .catch(() => null)
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+}
+
 apiClient.interceptors.request.use((config) => {
   if (
     typeof window !== "undefined" &&
@@ -32,15 +59,30 @@ apiClient.interceptors.request.use((config) => {
 });
 apiClient.interceptors.response.use(
   (response) => response,
-  (error: unknown) => {
+  async (error: unknown) => {
     if (
       typeof window !== "undefined" &&
       axios.isAxiosError(error) &&
-      error.response?.status === 401 &&
-      browserToken &&
-      error.config?.headers.Authorization === `Bearer ${browserToken}`
+      error.response?.status === 401
     ) {
-      window.dispatchEvent(new Event("vibe-auth-expired"));
+      const config = error.config as RetriableConfig | undefined;
+      const url = config?.url ?? "";
+      const isAuthEndpoint =
+        url.includes("/user/login") ||
+        url.includes("/user/refresh") ||
+        url.includes("/user/register");
+      if (config && !config._retriedAfterRefresh && !isAuthEndpoint) {
+        const hadToken = Boolean(browserToken);
+        const refreshed = await refreshBrowserSession();
+        if (refreshed) {
+          config._retriedAfterRefresh = true;
+          config.headers.Authorization = `Bearer ${refreshed}`;
+          return apiClient.request(config);
+        }
+        if (hadToken) {
+          window.dispatchEvent(new Event("vibe-auth-expired"));
+        }
+      }
     }
     return Promise.reject(error);
   },

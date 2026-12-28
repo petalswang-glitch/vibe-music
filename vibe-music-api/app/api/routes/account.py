@@ -1,16 +1,16 @@
 import io
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.core.limits import login_limits, mail_limits
-from app.core.security import BusinessError, hash_password, verify_password
+from app.core.security import BusinessError, dummy_verify, hash_password, verify_password
 from app.db.session import get_session
 from app.models import Feedback, User
 from app.schemas.account import (
@@ -23,11 +23,16 @@ from app.schemas.account import (
 )
 from app.services.auth import (
     authenticate,
+    clear_auth_cookies,
     consume_code,
+    issue_refresh_token,
     issue_token,
     locked_user,
+    revoke_refresh_cookie,
+    rotate_refresh_token,
     send_code,
     session_key,
+    set_auth_cookies,
 )
 from app.services.avatar import read_avatar, remove_avatar
 
@@ -65,7 +70,7 @@ async def update_profile(body: ProfileInput, request: Request, session: Session)
         user.phone = body.phone
     if "introduction" in body.model_fields_set:
         user.introduction = body.introduction
-    user.update_time = datetime.now()
+    user.update_time = datetime.now(UTC)
     try:
         await session.commit()
     except IntegrityError:
@@ -92,7 +97,7 @@ async def update_avatar(request: Request, session: Session, avatar: UploadFile):
     except Exception:
         raise HTTPException(502, "头像上传失败，请稍后重试") from None
     user.user_avatar, user.avatar_key = f"/media/{key}", key
-    user.update_time = datetime.now()
+    user.update_time = datetime.now(UTC)
     try:
         await session.commit()
     except Exception:
@@ -129,7 +134,7 @@ async def register(body: RegisterInput, request: Request, session: Session):
         raise BusinessError("用户名已存在")
     if await session.scalar(select(User.id).where(User.email == str(body.email))):
         raise BusinessError("邮箱已存在")
-    now = datetime.now()
+    now = datetime.now(UTC)
     user = User(
         username=body.username,
         email=str(body.email),
@@ -148,21 +153,33 @@ async def register(body: RegisterInput, request: Request, session: Session):
 
 
 @router.post("/login")
-async def login(body: LoginInput, request: Request, session: Session):
+async def login(body: LoginInput, request: Request, response: Response, session: Session):
     await login_limits(request, "user", str(body.email))
     user = await by_email(session, str(body.email), lock=True)
     if user is None:
-        raise BusinessError("邮箱错误")
+        await dummy_verify(body.password)
+        raise BusinessError("邮箱或密码错误")
     if user.status != 0:
         raise BusinessError("账号被锁定")
     valid, upgrade = await verify_password(body.password, user.password)
     if not valid:
-        raise BusinessError("密码错误")
+        raise BusinessError("邮箱或密码错误")
     if upgrade:
         user.password = await hash_password(body.password)
-        user.update_time = datetime.now()
+        user.update_time = datetime.now(UTC)
     await session.commit()
-    return result("登录成功", await issue_token(request, user))
+    access_token = await issue_token(request, user)
+    refresh_token = await issue_refresh_token(request, user)
+    set_auth_cookies(response, request, access_token, refresh_token)
+    return result("登录成功", access_token)
+
+
+@router.post("/refresh")
+async def refresh_session(request: Request, response: Response, session: Session):
+    _, access_token, refresh_token = await rotate_refresh_token(request, session)
+    set_auth_cookies(response, request, access_token, refresh_token)
+    response.headers["Cache-Control"] = "private, no-store"
+    return result("刷新成功", access_token)
 
 
 @router.get("/getUserInfo")
@@ -181,9 +198,11 @@ async def user_info(request: Request, session: Session):
 
 
 @router.post("/logout")
-async def logout(request: Request, session: Session):
+async def logout(request: Request, response: Response, session: Session):
     user, jti = await authenticate(request, session)
     await request.app.state.redis.delete(session_key(user.id, jti))
+    await revoke_refresh_cookie(request)
+    clear_auth_cookies(response, request)
     return result("登出成功")
 
 
@@ -196,7 +215,7 @@ async def reset_password(body: ResetPasswordInput, request: Request, session: Se
     if body.new_password != body.repeat_password:
         raise BusinessError("两次填写的新密码不一样")
     user.password = await hash_password(body.new_password)
-    user.update_time = datetime.now()
+    user.update_time = datetime.now(UTC)
     await session.commit()
     # Sessions carry the password fingerprint, so old sessions are rejected
     # immediately. Do not scan/delete: that can revoke a concurrent new login.
@@ -222,6 +241,6 @@ async def change_password(body: ChangePasswordInput, request: Request, session: 
     if body.new_password != body.repeat_password:
         raise BusinessError("两次填写的新密码不一样")
     user.password = await hash_password(body.new_password)
-    user.update_time = datetime.now()
+    user.update_time = datetime.now(UTC)
     await session.commit()
     return result("更新成功")

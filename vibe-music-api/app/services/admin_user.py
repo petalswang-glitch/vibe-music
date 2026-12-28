@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -74,7 +74,7 @@ async def commit_unique(session):
 
 async def add(session, body):
     await check_unique(session, body)
-    now = datetime.now()
+    now = datetime.now(UTC)
     # Legacy addUser reverses its UI switch value: 1 means enabled here only.
     session.add(
         User(
@@ -111,7 +111,7 @@ async def edit(session, body):
         user.phone = body.phone
     if "introduction" in body.model_fields_set:
         user.introduction = body.introduction
-    user.update_time = datetime.now()
+    user.update_time = datetime.now(UTC)
     await commit_unique(session)
 
 
@@ -119,7 +119,7 @@ async def change_status(session, user_id, status):
     if status not in (0, 1):
         raise BusinessError("用户状态无效")
     user = await locked_user(session, user_id)
-    user.status, user.update_time = status, datetime.now()
+    user.status, user.update_time = status, datetime.now(UTC)
     await session.commit()
 
 

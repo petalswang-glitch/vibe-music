@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 import pytest_asyncio
 
-from app.models import Artist, Song, Style
+from app.models import Artist, Genre, Song, Style
 from app.services import agent_catalogue as tools
 
 
@@ -67,14 +67,26 @@ async def test_agent_empty_and_absent_keyword_does_not_fabricate_rows(
     assert await tools.search_songs(database_session, keyword) == []
 
 
-async def test_agent_style_uses_song_string_without_genre_and_caps_ten(
-    database_session, agent_songs
-):
+async def test_agent_style_uses_genre_table_as_source_of_truth(database_session, agent_songs):
+    rock = Style(name="摇滚")
+    classic = Style(name="古典")
+    jazz = Style(name="爵士")
+    database_session.add_all([rock, classic, jazz])
+    await database_session.flush()
+    database_session.add_all(
+        [Genre(song_id=s.id, style_id=rock.id) for s in agent_songs["songs"][:15]]
+        + [Genre(song_id=agent_songs["songs"][0].id, style_id=classic.id)]
+    )
+    await database_session.flush()
     rows = await tools.recommend_songs_by_style(database_session, "摇滚")
     assert [r["songId"] for r in rows] == [s.id for s in agent_songs["songs"][:10]]
     assert {r["artistName"] for r in rows} == {a.name for a in agent_songs["artists"]}
-    classic = await tools.recommend_songs_by_style(database_session, "古典")
-    assert [r["songId"] for r in classic] == [agent_songs["songs"][0].id]
+    classic_rows = await tools.recommend_songs_by_style(database_session, "古典")
+    assert [r["songId"] for r in classic_rows] == [agent_songs["songs"][0].id]
+    # A song whose style string mentions 爵士 but has no tb_genre link is NOT returned.
+    agent_songs["songs"][20].style = "爵士"
+    await database_session.flush()
+    assert await tools.recommend_songs_by_style(database_session, "爵士") == []
     assert await tools.recommend_songs_by_style(database_session, "未收录风格") == []
     assert await tools.recommend_songs_by_style(database_session, None) == []
 

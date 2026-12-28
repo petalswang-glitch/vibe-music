@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException
@@ -71,7 +71,7 @@ async def save(session, settings, user, body):
     row.provider = body.provider
     row.model_name = body.model_name
     row.encrypted_key = encrypted
-    row.update_time = datetime.now()
+    row.update_time = datetime.now(UTC)
     await session.commit()
     return view(row)
 

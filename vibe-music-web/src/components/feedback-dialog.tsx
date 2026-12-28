@@ -78,8 +78,8 @@ function FeedbackDialog({
     setBusy(true);
     setError(null);
     try {
-      const { data } = await apiClient.post("/feedback/addFeedback", null, {
-        params: { content },
+      const { data } = await apiClient.post("/feedback/addFeedback", {
+        content,
       });
       if (data.code !== 0) throw new Error(data.message);
       if (alive.current) onSubmitted();

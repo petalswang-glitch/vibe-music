@@ -78,13 +78,13 @@ async def artist_detail(session: AsyncSession, artist_id):
     return Result(data=ArtistDetailView(**data))
 
 
-async def song_detail(session: AsyncSession, song_id):
-    data = await repository.song_detail(session, song_id)
+async def song_detail(session: AsyncSession, song_id, *, user_id=None):
+    data = await repository.song_detail(session, song_id, user_id=user_id)
     return Result(data=SongDetailView(**data) if data is not None else None)
 
 
-async def playlist_detail(session: AsyncSession, playlist_id):
-    data = await repository.playlist_detail(session, playlist_id)
+async def playlist_detail(session: AsyncSession, playlist_id, *, user_id=None):
+    data = await repository.playlist_detail(session, playlist_id, user_id=user_id)
     if data is None:
         return Result(message="未找到相关数据", data=None)
     return Result(data=PlaylistDetailView(**data))

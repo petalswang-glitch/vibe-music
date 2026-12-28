@@ -19,6 +19,7 @@ export type Comment = {
   content: string;
   createTime: string;
   likeCount: number | null;
+  likedByMe?: boolean;
 };
 export type ArtistDetail = Artist & {
   gender: number | null;
