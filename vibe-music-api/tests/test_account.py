@@ -26,7 +26,7 @@ SECRET = "isolated-test-key-at-least-32-characters-long"
 
 
 @pytest_asyncio.fixture
-async def account(database_session):
+async def account(database_session, test_redis_url):
     tag = secrets.token_hex(5)
     email = f"tester{tag}@example.com"
     now = datetime.now()
@@ -43,7 +43,7 @@ async def account(database_session):
     app = create_app(
         Settings(
             auth_secret=SECRET,
-            redis_url="redis://127.0.0.1:26379/15",
+            redis_url=test_redis_url,
             agent_key_encryption_key=Fernet.generate_key().decode(),
         )
     )
@@ -55,7 +55,7 @@ async def account(database_session):
     async with app.router.lifespan_context(app):
         redis = app.state.redis
         await redis.ping()
-        # This fixture uses the dedicated Redis DB15, never a business Redis DB.
+        # This fixture uses a dedicated non-0 Redis DB (default DB15), never a business DB.
         guard_keys = [key async for key in redis.scan_iter(match="guard:v1:*")]
         if guard_keys:
             await redis.delete(*guard_keys)

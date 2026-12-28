@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-unit:
+    name: Backend Lint & Unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: vibe-music-api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: vibe-music-api/uv.lock
+          python-version-file: vibe-music-api/.python-version
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint with ruff
+        run: uv run --locked ruff check .
+
+      - name: Run unit tests (no DB required)
+        run: uv run --locked pytest -q
+
+  backend-integration:
+    name: Backend Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16.13-alpine@sha256:4e6e670bb069649261c9c18031f0aded7bb249a5b6664ddec29c013a89310d50
+        env:
+          POSTGRES_DB: vibe_music_test
+          POSTGRES_USER: vibe
+          POSTGRES_PASSWORD: ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U vibe -d vibe_music_test"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+
+      redis:
+        image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+
+      mailpit:
+        image: axllent/mailpit:v1.31.4@sha256:b68349e3a014b90c5610bfb26b2ae36f3892d7b8cf25ee140c6c71c98d2fcf48
+        ports:
+          - 1025:1025
+          - 8025:8025
+    env:
+      DATABASE_URL: postgresql+asyncpg://vibe:ci_test_password@127.0.0.1:5432/vibe_music_test
+      TEST_DATABASE_URL: postgresql+asyncpg://vibe:ci_test_password@127.0.0.1:5432/vibe_music_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      MINIO_ENDPOINT: 127.0.0.1:29000
+      MINIO_ACCESS_KEY: vibe_ci_media
+      MINIO_SECRET_KEY: vibe_ci_media_secret
+      MINIO_BUCKET: vibe-music-data
+      MINIO_SECURE: "false"
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: "1025"
+      MAILPIT_URL: http://127.0.0.1:8025
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start MinIO from project compose
+        run: docker compose -f infra/docker-compose.dev.yml up -d --wait minio
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: vibe-music-api/uv.lock
+          python-version-file: vibe-music-api/.python-version
+
+      - name: Install dependencies
+        working-directory: vibe-music-api
+        run: uv sync --locked
+
+      - name: Migrate test database and initialize bucket
+        working-directory: vibe-music-api
+        run: uv run --locked python -m app.bootstrap
+
+      - name: Run full integration tests
+        working-directory: vibe-music-api
+        run: uv run --locked pytest -q
+
+  frontend:
+    name: Frontend Checks & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: vibe-music-web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: vibe-music-web/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: vibe-music-web/.node-version
+          cache: pnpm
+          cache-dependency-path: vibe-music-web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm type-check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Production build
+        run: pnpm build

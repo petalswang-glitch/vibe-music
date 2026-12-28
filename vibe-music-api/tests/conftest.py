@@ -1,5 +1,6 @@
 import os
 from datetime import date
+from urllib.parse import urlparse
 
 import pytest
 import pytest_asyncio
@@ -11,14 +12,30 @@ from app.db.session import get_session
 from app.main import create_app
 from app.models import Artist, Song
 
+DEFAULT_TEST_REDIS_URL = "redis://127.0.0.1:26379/15"
 
-@pytest_asyncio.fixture
-async def database_session():
+
+def require_test_database_url() -> str:
     database_url = os.getenv("TEST_DATABASE_URL")
     if not database_url:
         pytest.skip("Set TEST_DATABASE_URL to an Alembic-initialized disposable *_test database")
     if not (make_url(database_url).database or "").endswith("_test"):
         pytest.fail("Integration tests require a database name ending in _test")
+    return database_url
+
+
+@pytest.fixture
+def test_redis_url() -> str:
+    redis_url = os.getenv("TEST_REDIS_URL", DEFAULT_TEST_REDIS_URL)
+    db_path = urlparse(redis_url).path.lstrip("/")
+    if not db_path.isdigit() or int(db_path) == 0:
+        pytest.fail("Integration tests require TEST_REDIS_URL pointing to a non-0 Redis DB")
+    return redis_url
+
+
+@pytest_asyncio.fixture
+async def database_session():
+    database_url = require_test_database_url()
     engine = create_async_engine(database_url, connect_args={"timeout": 5})
     try:
         async with engine.connect() as connection:
@@ -37,11 +54,7 @@ async def database_session():
 
 @pytest_asyncio.fixture
 async def song_client():
-    database_url = os.getenv("TEST_DATABASE_URL")
-    if not database_url:
-        pytest.skip("Set TEST_DATABASE_URL to an Alembic-initialized disposable *_test database")
-    if not (make_url(database_url).database or "").endswith("_test"):
-        pytest.fail("Integration tests require a database name ending in _test")
+    database_url = require_test_database_url()
     engine = create_async_engine(database_url)
     try:
         async with engine.connect() as connection:
