@@ -92,12 +92,136 @@ test("removing the current track chooses its successor and clearing resets playb
   assert.equal(store.getState().currentTime, 0);
 });
 
-test("legacy order/loop wrap, single repeats, and shuffle chooses an in-range track", () => {
-  assert.equal(trackIndex(2, 3, "order", 1), 0);
+test("order stops at boundaries, loop wraps, single repeats, and shuffle chooses an in-range track", () => {
+  assert.equal(trackIndex(2, 3, "order", 1), -1);
+  assert.equal(trackIndex(0, 3, "order", -1), -1);
+  assert.equal(trackIndex(1, 3, "order", 1), 2);
+  assert.equal(trackIndex(2, 3, "loop", 1), 0);
   assert.equal(trackIndex(0, 3, "loop", -1), 2);
   assert.equal(trackIndex(1, 3, "single", 1), 1);
   assert.equal(trackIndex(1, 3, "shuffle", 1, () => 0.9), 2);
   assert.equal(trackIndex(-1, 0, "order", 1), -1);
+});
+
+test("mode and currentTime persist and restore without autoplaying, while tolerating legacy/invalid snapshots", () => {
+  const source = createPlayerStore();
+  source.getState().playQueue([song(1), song(2)], 2);
+  source.getState().cycleMode(); // order -> shuffle
+  source.setState({ currentTime: 84.5 });
+  const snapshot = JSON.parse(JSON.stringify(playerSnapshot(source.getState())));
+  assert.equal(snapshot.mode, "shuffle");
+  assert.equal(snapshot.currentTime, 84.5);
+
+  const restored = createPlayerStore();
+  restorePlayer(restored, snapshot);
+  assert.equal(restored.getState().mode, "shuffle");
+  assert.equal(restored.getState().currentTime, 84.5);
+  assert.equal(restored.getState().pendingResumeTime, 84.5);
+  assert.equal(restored.getState().wantsToPlay, false);
+  assert.equal(restored.getState().isPlaying, false);
+
+  const legacy = createPlayerStore();
+  restorePlayer(legacy, { version: 1, queue: [song(1)], currentIndex: 0, volume: 40 });
+  assert.equal(legacy.getState().mode, "order");
+  assert.equal(legacy.getState().currentTime, 0);
+  assert.equal(legacy.getState().pendingResumeTime, null);
+
+  const invalid = createPlayerStore();
+  restorePlayer(invalid, { version: 1, queue: [song(1)], currentIndex: 0, mode: "bogus", currentTime: -15 });
+  assert.equal(invalid.getState().mode, "order");
+  assert.equal(invalid.getState().currentTime, 0);
+  assert.equal(invalid.getState().pendingResumeTime, null);
+});
+
+test("order stops after the last track while loop wraps around", () => {
+  const store = createPlayerStore();
+  store.getState().playQueue([song(1), song(2)], 2);
+  store.getState().advance(1);
+  assert.equal(store.getState().currentIndex, 1);
+  assert.equal(store.getState().wantsToPlay, false);
+  assert.equal(store.getState().isPlaying, false);
+
+  store.getState().playQueue([song(1), song(2)], 1);
+  store.getState().advance(-1);
+  assert.equal(store.getState().currentIndex, 0);
+
+  // Switch order -> shuffle -> loop
+  store.getState().cycleMode();
+  store.getState().cycleMode();
+  assert.equal(store.getState().mode, "loop");
+  store.getState().advance(-1);
+  assert.equal(store.getState().currentIndex, 1);
+  assert.equal(store.getState().wantsToPlay, true);
+  store.getState().advance(1);
+  assert.equal(store.getState().currentIndex, 0);
+});
+
+test("shuffle plays each track once per round, avoids back-to-back repeats across rounds, and supports history back/forward", () => {
+  const seq = [0.2, 0.7, 0.1, 0.9, 0.4, 0.6];
+  let cursor = 0;
+  const store = createPlayerStore({ random: () => seq[cursor++ % seq.length] });
+  store.getState().playQueue([song(1), song(2), song(3), song(4)], 1);
+  store.getState().cycleMode(); // order -> shuffle
+  assert.equal(store.getState().mode, "shuffle");
+
+  const visited = [store.getState().queue[store.getState().currentIndex].songId];
+  for (let i = 0; i < 3; i++) {
+    store.getState().advance(1);
+    visited.push(store.getState().queue[store.getState().currentIndex].songId);
+  }
+  assert.equal(new Set(visited).size, 4);
+
+  // Go back twice and confirm exact reverse history
+  store.getState().advance(-1);
+  assert.equal(store.getState().queue[store.getState().currentIndex].songId, visited[2]);
+  store.getState().advance(-1);
+  assert.equal(store.getState().queue[store.getState().currentIndex].songId, visited[1]);
+
+  // Moving forward returns through the tracks we just stepped back from
+  store.getState().advance(1);
+  assert.equal(store.getState().queue[store.getState().currentIndex].songId, visited[2]);
+  store.getState().advance(1);
+  assert.equal(store.getState().queue[store.getState().currentIndex].songId, visited[3]);
+
+  // Next round must not immediately repeat the last track of the previous round
+  const lastOfRound1 = visited[3];
+  store.getState().advance(1);
+  assert.notEqual(store.getState().queue[store.getState().currentIndex].songId, lastOfRound1);
+
+  // Removing an unrelated song preserves current track and keeps history valid
+  const currentId = store.getState().queue[store.getState().currentIndex].songId;
+  const removedId = [1, 2, 3, 4].find((id) => id !== currentId);
+  store.getState().removeTrack(removedId);
+  assert.equal(store.getState().queue[store.getState().currentIndex].songId, currentId);
+  assert.equal(store.getState().shuffleHistory.includes(removedId), false);
+});
+
+test("audio controller applies pendingResumeTime on loadedmetadata and protects it from early timeupdate(0)", () => {
+  const store = createPlayerStore();
+  restorePlayer(store, {
+    version: 1,
+    queue: [song(1)],
+    currentIndex: 0,
+    mode: "loop",
+    volume: 60,
+    currentTime: 250,
+  });
+  const audio = new FakeAudio();
+  audio.duration = 180;
+  const dispose = createAudioController(store, audio);
+
+  // Before loadedmetadata, an early timeupdate(0) must not wipe pendingResumeTime
+  audio.currentTime = 0;
+  audio.emit("timeupdate");
+  assert.equal(store.getState().pendingResumeTime, 196.98);
+  assert.equal(store.getState().currentTime, 196.98);
+
+  // Once metadata loads, pendingResumeTime clamps to actual audio duration and clears
+  audio.emit("loadedmetadata");
+  assert.equal(audio.currentTime, 180);
+  assert.equal(store.getState().currentTime, 180);
+  assert.equal(store.getState().pendingResumeTime, null);
+  dispose();
 });
 
 test("volume zero survives persistence and mute restores the last nonzero level", () => {
