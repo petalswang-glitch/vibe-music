@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BeforeValidator, Field
 
@@ -17,6 +17,7 @@ class SongSearch(ApiModel):
     artist_id: OptionalId = None
     song_name: str | None = None
     album: str | None = None
+    missing: Literal["cover", "lyric", "release_date"] | None = None
 
 
 class SongAdd(ApiModel):

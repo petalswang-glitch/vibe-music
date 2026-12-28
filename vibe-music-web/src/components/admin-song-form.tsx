@@ -2,7 +2,9 @@
 
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { Search } from "lucide-react";
 import { AdminDialog } from "@/components/admin-dialog";
+import { AdminMetadataDialog } from "@/components/admin-metadata-dialog";
 import { adminClient, adminPost, adminRevision } from "@/lib/admin-api";
 import {
   songStyles,
@@ -18,15 +20,19 @@ export function AdminSongForm({
   artist,
   onClose,
   onSaved,
+  onCoverApplied,
 }: {
   song: ManagedSong | null;
   artist: ArtistOption | null;
   onClose: () => void;
   onSaved: () => Promise<void>;
+  onCoverApplied?: () => Promise<void>;
 }) {
   const form = useRef<HTMLFormElement>(null);
   const lrcInput = useRef<HTMLInputElement>(null);
   const [lrcError, setLrcError] = useState<string | null>(null);
+  const [metadataOpen, setMetadataOpen] = useState(false);
+  const [coverApplied, setCoverApplied] = useState(false);
   const [values, setValues] = useState<SongValues>(() => ({
     songName: song?.songName ?? "",
     album: song?.album ?? "",
@@ -75,6 +81,22 @@ export function AdminSongForm({
         }}
         className="grid gap-5 sm:grid-cols-2"
       >
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 sm:col-span-2">
+          <span className="text-xs text-muted-foreground">
+            {coverApplied
+              ? "封面已安全转存至 MinIO，请继续确认并保存文本/歌词字段。"
+              : "可在线搜索公开的专辑、发行日期、高清封面与 LRC 同步歌词并按需回填。"}
+          </span>
+          <button
+            type="button"
+            disabled={mutation.isPending}
+            onClick={() => setMetadataOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+          >
+            <Search size={13} />
+            在线搜索歌曲信息
+          </button>
+        </div>
         <label className="text-sm">
           歌手
           <input
@@ -224,6 +246,36 @@ export function AdminSongForm({
           保存歌曲
         </button>
       </form>
+      {metadataOpen && (
+        <AdminMetadataDialog
+          songId={song?.songId}
+          artistName={song?.artistName ?? artist?.artistName ?? ""}
+          current={{
+            songName: values.songName,
+            album: values.album,
+            releaseTime: values.releaseTime,
+            lyric: values.lyric ?? "",
+            hasCover: Boolean(song?.coverUrl) || coverApplied,
+          }}
+          onClose={() => setMetadataOpen(false)}
+          onApply={(patch) => {
+            setMetadataOpen(false);
+            setValues((current) => ({
+              ...current,
+              ...(patch.songName !== undefined ? { songName: patch.songName } : {}),
+              ...(patch.album !== undefined ? { album: patch.album } : {}),
+              ...(patch.releaseTime !== undefined ? { releaseTime: patch.releaseTime } : {}),
+              ...(patch.lyric !== undefined ? { lyric: patch.lyric } : {}),
+            }));
+            if (patch.coverApplied) {
+              setCoverApplied(true);
+              void onCoverApplied?.();
+            }
+            setLrcError(null);
+            mutation.reset();
+          }}
+        />
+      )}
     </AdminDialog>
   );
 }

@@ -4,7 +4,7 @@ import uuid
 from fastapi import HTTPException
 from mutagen import MutagenError
 from mutagen.mp3 import MP3
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, or_, select
 from starlette.concurrency import run_in_threadpool
 
 from app.core.security import BusinessError
@@ -13,7 +13,8 @@ from app.repositories import catalogue as repository
 from app.schemas.admin_song import ManagedSong
 from app.schemas.song import PageResult, Result
 from app.services.admin_media import cleanup
-from app.services.avatar import read_avatar, remove_avatar
+from app.services.avatar import normalize_image, read_avatar, remove_avatar
+from app.services.metadata import download_cover_bytes
 
 MAX_AUDIO_BYTES = 100 * 1024 * 1024
 
@@ -25,6 +26,12 @@ async def listing(session, query):
     for column, value in ((Song.name, query.song_name), (Song.album, query.album)):
         if value is not None:
             statement = statement.where(repository.contains(column, value))
+    if query.missing == "cover":
+        statement = statement.where(or_(Song.cover_url.is_(None), func.btrim(Song.cover_url) == ""))
+    elif query.missing == "lyric":
+        statement = statement.where(or_(Song.lyric.is_(None), func.btrim(Song.lyric) == ""))
+    elif query.missing == "release_date":
+        statement = statement.where(Song.release_time.is_(None))
     total, rows = await repository.page(
         session,
         statement,
@@ -141,6 +148,15 @@ async def store_file(session, request, row, stream, size, *, audio=False, durati
 async def cover(session, request, identity, upload):
     row = await locked_song(session, identity)
     data = await read_avatar(upload)
+    await store_file(session, request, row, io.BytesIO(data), len(data))
+
+
+async def cover_from_url(session, request, identity, raw_url: str):
+    # Fetch and validate remote bytes before acquiring a database row lock.
+    client = getattr(request.app.state, "metadata_http", request.app.state.media_http)
+    raw = await download_cover_bytes(client, raw_url)
+    data = await run_in_threadpool(normalize_image, raw, label="封面", max_size=(1024, 1024))
+    row = await locked_song(session, identity)
     await store_file(session, request, row, io.BytesIO(data), len(data))
 
 

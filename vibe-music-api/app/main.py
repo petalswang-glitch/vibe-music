@@ -61,6 +61,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             follow_redirects=False,
             trust_env=False,
         )
+        # Dedicated client for public metadata/lyrics APIs so local proxy settings work
+        # without ever leaking internal MinIO traffic through an HTTP proxy.
+        application.state.metadata_http = httpx.AsyncClient(
+            timeout=httpx.Timeout(12, connect=8),
+            follow_redirects=False,
+            trust_env=True,
+        )
         application.state.agent_http = httpx.AsyncClient(
             timeout=config.agent_timeout_seconds, trust_env=False
         )
@@ -71,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             await application.state.agent_http.aclose()
+            await application.state.metadata_http.aclose()
             await application.state.media_http.aclose()
             await redis.aclose()
             await engine.dispose()

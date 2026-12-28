@@ -1,15 +1,17 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Form, Path, Request, Response, UploadFile
+from fastapi import APIRouter, Form, Path, Query, Request, Response, UploadFile
 from sqlalchemy import func, select
 
 from app.api.routes.admin import Administrator, Session
 from app.models import Song
 from app.repositories.catalogue import contains
 from app.schemas.admin import LegacyId
+from app.schemas.admin_metadata import ApplyCoverUrl, MetadataSearchResult
 from app.schemas.admin_song import ManagedSong, SongAdd, SongSearch, SongUpdate
 from app.schemas.song import PageResult, Result
 from app.services import admin_song as service
+from app.services.metadata import search_metadata
 
 router = APIRouter(prefix="/admin", tags=["song management"])
 Id = Annotated[int, Path(ge=-(2**63), le=2**63 - 1)]
@@ -41,6 +43,37 @@ async def add(body: SongAdd, admin: Administrator, session: Session):
 @router.put("/updateSong", response_model=Result[None])
 async def edit(body: SongUpdate, admin: Administrator, session: Session):
     await service.edit(session, body)
+    return Result(message="更新成功", data=None)
+
+
+@router.get("/metadata/search", response_model=Result[MetadataSearchResult])
+async def metadata_search(
+    admin: Administrator,
+    request: Request,
+    response: Response,
+    title: Annotated[str, Query(min_length=1, max_length=255)],
+    artist: Annotated[str | None, Query(max_length=100)] = None,
+    album: Annotated[str | None, Query(max_length=255)] = None,
+    duration: Annotated[float | None, Query(gt=0, le=36000)] = None,
+):
+    client = getattr(request.app.state, "metadata_http", request.app.state.media_http)
+    data = await search_metadata(
+        client,
+        request.app.state.redis,
+        title=title,
+        artist=artist,
+        album=album,
+        duration=duration,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return Result(data=MetadataSearchResult(**data))
+
+
+@router.post("/songs/{id}/applyCoverUrl", response_model=Result[None])
+async def apply_cover_url(
+    id: Id, body: ApplyCoverUrl, admin: Administrator, session: Session, request: Request
+):
+    await service.cover_from_url(session, request, id, body.cover_url)
     return Result(message="更新成功", data=None)
 
 

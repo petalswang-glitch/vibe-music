@@ -32,7 +32,7 @@ const columns: AdminColumn[] = [
   ),
   { id: "action", label: "操作", visible: true, fixed: true },
 ];
-const empty = { songName: "", album: "" };
+const empty = { songName: "", album: "", missing: "" };
 function CoverImage({
   src,
   large = false,
@@ -95,6 +95,7 @@ export function AdminSongs() {
           ...query,
           songName: query.songName || null,
           album: query.album || null,
+          missing: query.missing || null,
         },
         signal,
       ),
@@ -154,7 +155,8 @@ export function AdminSongs() {
     if (
       query.pageNum === 1 &&
       draft.songName === query.songName &&
-      draft.album === query.album
+      draft.album === query.album &&
+      draft.missing === query.missing
     )
       void result.refetch();
   }
@@ -329,6 +331,19 @@ export function AdminSongs() {
               placeholder="请输入专辑"
             />
           </label>
+          <label>
+            信息缺失
+            <select
+              value={draft.missing}
+              onChange={(e) => setDraft({ ...draft, missing: e.target.value })}
+              className={field}
+            >
+              <option value="">全部歌曲</option>
+              <option value="cover">缺封面</option>
+              <option value="lyric">缺歌词</option>
+              <option value="release_date">缺发行日期</option>
+            </select>
+          </label>
           <button
             type="submit"
             disabled={busy}
@@ -395,6 +410,11 @@ export function AdminSongs() {
             song={edit.song}
             artist={chosenArtist}
             onClose={() => setEdit(null)}
+            onCoverApplied={async () => {
+              await client.invalidateQueries({
+                queryKey: ["admin", admin?.adminId, "songs"],
+              });
+            }}
             onSaved={async () => {
               setMessage(edit.song ? "更新成功" : "添加成功");
               setEdit(null);
