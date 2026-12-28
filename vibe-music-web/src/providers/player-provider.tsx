@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { useStore } from "zustand";
 import { createAudioController } from "@/lib/audio-controller";
 import { createListeningRecorder } from "@/lib/listening-recorder";
+import { handlePlayerShortcut } from "@/lib/player-shortcuts";
 import { getBrowserToken } from "@/lib/api-client";
 import { createPlayerStore, playerSnapshot, restorePlayer, type PlayerState, type PlayerStore } from "@/lib/player-store";
 
@@ -61,8 +62,27 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
     });
     const flushOnHide = () => persistNow();
+    const onKeyDown = (event: KeyboardEvent) => {
+      handlePlayerShortcut(
+        {
+          code: event.code,
+          key: event.key,
+          shiftKey: event.shiftKey,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          altKey: event.altKey,
+          repeat: event.repeat,
+          defaultPrevented: event.defaultPrevented,
+          target: event.target instanceof Element ? (event.target as HTMLElement) : null,
+          preventDefault: () => event.preventDefault(),
+        },
+        store.getState(),
+      );
+    };
     window.addEventListener("pagehide", flushOnHide);
+    window.addEventListener("keydown", onKeyDown);
     return () => {
+      window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pagehide", flushOnHide);
       persistNow();
       unsubscribe();

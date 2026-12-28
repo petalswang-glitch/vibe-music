@@ -1,4 +1,5 @@
 import { mediaUrl } from "./media-url.ts";
+import { attachMediaSession } from "./media-session.ts";
 import type { PlayerState, PlayerStore } from "./player-store.ts";
 
 export type AudioPort = Pick<HTMLAudioElement,
@@ -121,10 +122,12 @@ export function createAudioController(store: PlayerStore, audio: AudioPort) {
   audio.volume = store.getState().volume / 100;
   applying = true;
   try { load(); } finally { applying = false; }
+  const detachMediaSession = attachMediaSession(store);
 
   return () => {
     disposed = true;
     playVersion++;
+    detachMediaSession();
     unsubscribe();
     for (const [name, listener] of events) audio.removeEventListener(name, listener);
     audio.pause();
