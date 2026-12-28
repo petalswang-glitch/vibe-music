@@ -21,9 +21,30 @@ export function trackIndex(
   if (mode === "single") return Math.max(0, Math.min(index, length - 1));
   if (mode === "shuffle")
     return Math.min(length - 1, Math.max(0, Math.floor(random() * length)));
-  // Both legacy order and loop modes wrap at the end of the queue.
+  if (mode === "order") {
+    const next = index + direction;
+    return next >= 0 && next < length ? next : -1;
+  }
   return (((index + direction) % length) + length) % length;
 }
+
+function shuffleIds(
+  ids: number[],
+  random: () => number,
+  avoidFirstId?: number,
+): number[] {
+  const pool = [...ids];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  if (pool.length > 1 && avoidFirstId !== undefined && pool[0] === avoidFirstId) {
+    [pool[0], pool[pool.length - 1]] = [pool[pool.length - 1], pool[0]];
+  }
+  return pool;
+}
+
+const MAX_SHUFFLE_HISTORY = 100;
 
 export type PlayerState = {
   queue: Song[];
@@ -40,6 +61,9 @@ export type PlayerState = {
   loadRevision: number;
   seekRevision: number;
   seekTarget: number;
+  pendingResumeTime: number | null;
+  shuffleHistory: number[];
+  shuffleRemaining: number[];
   playSong: (song: Song) => void;
   playQueue: (songs: Song[], selectedId?: number) => void;
   selectTrack: (songId: number) => void;
@@ -69,7 +93,22 @@ function distinct(songs: Song[]): Song[] {
   });
 }
 
-export function createPlayerStore() {
+function resetShuffle(
+  queue: Song[],
+  currentIndex: number,
+  random: () => number,
+): { shuffleHistory: number[]; shuffleRemaining: number[] } {
+  const currentId = queue[currentIndex]?.songId;
+  if (currentId === undefined) return { shuffleHistory: [], shuffleRemaining: [] };
+  const others = queue.map((song) => song.songId).filter((id) => id !== currentId);
+  return {
+    shuffleHistory: [currentId],
+    shuffleRemaining: shuffleIds(others, random),
+  };
+}
+
+export function createPlayerStore(options?: { random?: () => number }) {
+  const random = options?.random ?? Math.random;
   return createStore<PlayerState>((set, get) => ({
     queue: [],
     currentIndex: -1,
@@ -85,6 +124,9 @@ export function createPlayerStore() {
     loadRevision: 0,
     seekRevision: 0,
     seekTarget: 0,
+    pendingResumeTime: null,
+    shuffleHistory: [],
+    shuffleRemaining: [],
     playSong(song) {
       const state = get();
       const index = state.queue.findIndex(
@@ -96,16 +138,23 @@ export function createPlayerStore() {
           : state.queue.map((item) =>
               item.songId === song.songId ? song : item,
             );
+      const currentIndex = index < 0 ? queue.length - 1 : index;
+      const shuffle =
+        state.mode === "shuffle"
+          ? resetShuffle(queue, currentIndex, random)
+          : { shuffleHistory: [], shuffleRemaining: [] };
       set({
         queue,
-        currentIndex: index < 0 ? queue.length - 1 : index,
+        currentIndex,
         currentTime: 0,
         duration: durationOf(song),
         wantsToPlay: true,
         isPlaying: false,
         isLoading: true,
         error: null,
+        pendingResumeTime: null,
         loadRevision: state.loadRevision + 1,
+        ...shuffle,
       });
     },
     playQueue(songs, selectedId) {
@@ -116,17 +165,25 @@ export function createPlayerStore() {
       }
       const selected = queue.findIndex((song) => song.songId === selectedId);
       const index = selected < 0 ? 0 : selected;
-      set((state) => ({
-        queue,
-        currentIndex: index,
-        currentTime: 0,
-        duration: durationOf(queue[index]),
-        wantsToPlay: true,
-        isPlaying: false,
-        isLoading: true,
-        error: null,
-        loadRevision: state.loadRevision + 1,
-      }));
+      set((state) => {
+        const shuffle =
+          state.mode === "shuffle"
+            ? resetShuffle(queue, index, random)
+            : { shuffleHistory: [], shuffleRemaining: [] };
+        return {
+          queue,
+          currentIndex: index,
+          currentTime: 0,
+          duration: durationOf(queue[index]),
+          wantsToPlay: true,
+          isPlaying: false,
+          isLoading: true,
+          error: null,
+          pendingResumeTime: null,
+          loadRevision: state.loadRevision + 1,
+          ...shuffle,
+        };
+      });
     },
     selectTrack(songId) {
       const song = get().queue.find((item) => item.songId === songId);
@@ -141,16 +198,30 @@ export function createPlayerStore() {
         get().clear();
         return;
       }
+      const validIds = new Set(queue.map((song) => song.songId));
+      const shuffleHistory = state.shuffleHistory.filter((id) => validIds.has(id));
+      const shuffleRemaining = state.shuffleRemaining.filter((id) => validIds.has(id));
       if (current?.songId !== songId) {
         set({
           queue,
           currentIndex: queue.findIndex(
             (song) => song.songId === current?.songId,
           ),
+          shuffleHistory,
+          shuffleRemaining,
         });
         return;
       }
       const index = Math.min(state.currentIndex, queue.length - 1);
+      const nextId = queue[index]?.songId;
+      const nextHistory =
+        state.mode === "shuffle" && nextId !== undefined
+          ? [...shuffleHistory.filter((id) => id !== nextId), nextId].slice(-MAX_SHUFFLE_HISTORY)
+          : shuffleHistory;
+      const nextRemaining =
+        state.mode === "shuffle" && nextId !== undefined
+          ? shuffleRemaining.filter((id) => id !== nextId)
+          : shuffleRemaining;
       set({
         queue,
         currentIndex: index,
@@ -159,7 +230,10 @@ export function createPlayerStore() {
         isPlaying: false,
         isLoading: state.wantsToPlay,
         error: null,
+        pendingResumeTime: null,
         loadRevision: state.loadRevision + 1,
+        shuffleHistory: nextHistory,
+        shuffleRemaining: nextRemaining,
       });
     },
     clear() {
@@ -172,7 +246,10 @@ export function createPlayerStore() {
         isPlaying: false,
         isLoading: false,
         error: null,
+        pendingResumeTime: null,
         loadRevision: state.loadRevision + 1,
+        shuffleHistory: [],
+        shuffleRemaining: [],
       }));
     },
     toggle() {
@@ -181,13 +258,94 @@ export function createPlayerStore() {
     },
     advance(direction) {
       const state = get();
+      if (state.queue.length < 1) return;
+      if (state.mode === "shuffle") {
+        const currentId = state.queue[state.currentIndex]?.songId;
+        const validIds = new Set(state.queue.map((song) => song.songId));
+        if (direction === -1) {
+          const history = state.shuffleHistory.filter((id) => validIds.has(id));
+          if (history.length > 1 && history[history.length - 1] === currentId) {
+            const left = history.pop()!;
+            const prevId = history[history.length - 1];
+            const index = state.queue.findIndex((song) => song.songId === prevId);
+            if (index >= 0) {
+              const remaining = [
+                left,
+                ...state.shuffleRemaining.filter((id) => validIds.has(id) && id !== left),
+              ];
+              set({
+                currentIndex: index,
+                currentTime: 0,
+                duration: durationOf(state.queue[index]),
+                wantsToPlay: true,
+                isPlaying: false,
+                isLoading: true,
+                error: null,
+                pendingResumeTime: null,
+                loadRevision: state.loadRevision + 1,
+                shuffleHistory: history,
+                shuffleRemaining: remaining,
+              });
+              return;
+            }
+          }
+          // No prior shuffle history: keep current track playing from start.
+          set((prev) => ({
+            currentTime: 0,
+            pendingResumeTime: null,
+            seekTarget: 0,
+            seekRevision: prev.seekRevision + 1,
+          }));
+          return;
+        }
+        let remaining = state.shuffleRemaining.filter(
+          (id) => validIds.has(id) && id !== currentId,
+        );
+        if (!remaining.length) {
+          remaining = shuffleIds(
+            state.queue.map((song) => song.songId),
+            random,
+            currentId,
+          );
+        }
+        const nextId = remaining.shift()!;
+        const index = state.queue.findIndex((song) => song.songId === nextId);
+        const history = [
+          ...state.shuffleHistory.filter((id) => validIds.has(id)),
+          ...(currentId !== undefined &&
+          state.shuffleHistory[state.shuffleHistory.length - 1] !== currentId
+            ? [currentId]
+            : []),
+          nextId,
+        ].slice(-MAX_SHUFFLE_HISTORY);
+        set({
+          currentIndex: index,
+          currentTime: 0,
+          duration: durationOf(state.queue[index]),
+          wantsToPlay: true,
+          isPlaying: false,
+          isLoading: true,
+          error: null,
+          pendingResumeTime: null,
+          loadRevision: state.loadRevision + 1,
+          shuffleHistory: history,
+          shuffleRemaining: remaining,
+        });
+        return;
+      }
       const index = trackIndex(
         state.currentIndex,
         state.queue.length,
         state.mode,
         direction,
+        random,
       );
-      if (index < 0) return;
+      if (index < 0) {
+        if (direction === 1) {
+          set({ wantsToPlay: false, isPlaying: false, isLoading: false });
+        }
+        return;
+      }
       set({
         currentIndex: index,
         currentTime: 0,
@@ -196,6 +354,7 @@ export function createPlayerStore() {
         isPlaying: false,
         isLoading: true,
         error: null,
+        pendingResumeTime: null,
         loadRevision: state.loadRevision + 1,
       });
     },
@@ -205,6 +364,7 @@ export function createPlayerStore() {
       set((state) => ({
         seekTarget: target,
         currentTime: target,
+        pendingResumeTime: null,
         seekRevision: state.seekRevision + 1,
       }));
     },
@@ -221,9 +381,14 @@ export function createPlayerStore() {
       state.setVolume(state.volume === 0 ? state.previousVolume : 0);
     },
     cycleMode() {
-      set((state) => ({
-        mode: playModes[(playModes.indexOf(state.mode) + 1) % playModes.length],
-      }));
+      set((state) => {
+        const mode = playModes[(playModes.indexOf(state.mode) + 1) % playModes.length];
+        const shuffle =
+          mode === "shuffle"
+            ? resetShuffle(state.queue, state.currentIndex, random)
+            : { shuffleHistory: [], shuffleRemaining: [] };
+        return { mode, ...shuffle };
+      });
     },
     resetLikes() {
       set((state) => ({
@@ -254,6 +419,8 @@ export function restorePlayer(store: PlayerStore, value: unknown) {
     queue?: unknown;
     currentIndex?: unknown;
     volume?: unknown;
+    mode?: unknown;
+    currentTime?: unknown;
   };
   if (!Array.isArray(record.queue)) return;
   const queue = distinct(
@@ -281,13 +448,33 @@ export function restorePlayer(store: PlayerStore, value: unknown) {
     Number.isInteger(record.currentIndex)
       ? Math.max(0, Math.min(record.currentIndex, queue.length - 1))
       : 0;
+  const currentIndex = queue.length ? index : -1;
+  const duration = durationOf(queue[currentIndex]);
+  const mode: PlayMode =
+    typeof record.mode === "string" &&
+    playModes.includes(record.mode as PlayMode)
+      ? (record.mode as PlayMode)
+      : "order";
+  const rawTime =
+    typeof record.currentTime === "number" && Number.isFinite(record.currentTime)
+      ? Math.max(0, record.currentTime)
+      : 0;
+  const currentTime =
+    currentIndex < 0 ? 0 : duration > 0 ? Math.min(rawTime, duration) : rawTime;
+  const shuffle =
+    mode === "shuffle"
+      ? resetShuffle(queue, currentIndex, Math.random)
+      : { shuffleHistory: [], shuffleRemaining: [] };
   store.setState({
     queue,
-    currentIndex: queue.length ? index : -1,
-    currentTime: 0,
-    duration: durationOf(queue[index]),
+    currentIndex,
+    mode,
+    currentTime,
+    duration,
+    pendingResumeTime: currentTime > 0 ? currentTime : null,
     wantsToPlay: false,
     isPlaying: false,
+    ...shuffle,
   });
   if (typeof record.volume === "number")
     store.getState().setVolume(record.volume);
@@ -298,6 +485,11 @@ export function playerSnapshot(state: PlayerState) {
     version: 1,
     queue: state.queue,
     currentIndex: state.currentIndex,
+    mode: state.mode,
     volume: state.volume,
+    currentTime:
+      Number.isFinite(state.currentTime) && state.currentTime > 0
+        ? state.currentTime
+        : 0,
   };
 }

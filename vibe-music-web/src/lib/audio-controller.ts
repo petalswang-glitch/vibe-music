@@ -93,10 +93,22 @@ export function createAudioController(store: PlayerStore, audio: AudioPort) {
   });
   listen("waiting", () => { if (store.getState().wantsToPlay) update({ isLoading: true }); });
   listen("timeupdate", () => {
+    const state = store.getState();
+    // Do not let an initial timeupdate(0) wipe out a pending resume position before metadata loads.
+    if (state.pendingResumeTime !== null && !state.wantsToPlay) return;
     if (Number.isFinite(audio.currentTime)) update({ currentTime: Math.max(0, audio.currentTime) });
   });
   listen("loadedmetadata", () => {
-    if (Number.isFinite(audio.duration) && audio.duration >= 0) update({ duration: audio.duration });
+    const duration =
+      Number.isFinite(audio.duration) && audio.duration >= 0 ? audio.duration : null;
+    if (duration !== null) update({ duration });
+    const pending = store.getState().pendingResumeTime;
+    if (pending !== null) {
+      const target =
+        duration !== null ? Math.max(0, Math.min(pending, duration)) : Math.max(0, pending);
+      try { audio.currentTime = target; } catch { /* Ignore if the browser rejects seek before ready. */ }
+      update({ currentTime: target, pendingResumeTime: null });
+    }
   });
   listen("ended", () => { store.getState().advance(1); });
   listen("error", () => {

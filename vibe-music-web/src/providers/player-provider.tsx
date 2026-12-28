@@ -38,11 +38,37 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const result = await response.json();
       if (result.code !== 0) throw new Error("听歌记录暂时无法保存");
     });
-    const unsubscribe = store.subscribe((state, previous) => {
-      if (state.queue === previous.queue && state.currentIndex === previous.currentIndex && state.volume === previous.volume) return;
+    let lastPersistedAt = 0;
+    const persistIntervalMs = 5_000;
+    const persistNow = (state = store.getState()) => {
+      lastPersistedAt = Date.now();
       try { localStorage.setItem(storageKey, JSON.stringify(playerSnapshot(state))); } catch { /* Optional persistence. */ }
+    };
+    const unsubscribe = store.subscribe((state, previous) => {
+      const immediate =
+        state.queue !== previous.queue ||
+        state.currentIndex !== previous.currentIndex ||
+        state.volume !== previous.volume ||
+        state.mode !== previous.mode ||
+        state.wantsToPlay !== previous.wantsToPlay ||
+        state.seekRevision !== previous.seekRevision;
+      if (immediate) {
+        persistNow(state);
+        return;
+      }
+      if (state.currentTime !== previous.currentTime && Date.now() - lastPersistedAt >= persistIntervalMs) {
+        persistNow(state);
+      }
     });
-    return () => { unsubscribe(); stopRecording(); dispose(); };
+    const flushOnHide = () => persistNow();
+    window.addEventListener("pagehide", flushOnHide);
+    return () => {
+      window.removeEventListener("pagehide", flushOnHide);
+      persistNow();
+      unsubscribe();
+      stopRecording();
+      dispose();
+    };
   }, [store]);
   return <PlayerContext.Provider value={store}>{children}</PlayerContext.Provider>;
 }
