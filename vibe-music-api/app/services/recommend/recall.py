@@ -10,7 +10,16 @@ from redis.exceptions import RedisError
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Favorite, Genre, PlayEvent, Playlist, Song, SongArtist, Style
+from app.models import (
+    Favorite,
+    Genre,
+    PlayEvent,
+    Playlist,
+    Song,
+    SongArtist,
+    SongSimilarity,
+    Style,
+)
 from app.repositories import catalogue as repository
 from app.services.recommend.profile import UserProfile, build_user_profile
 from app.services.recommend.ranker import diversify_and_select, score_candidates
@@ -19,7 +28,8 @@ logger = logging.getLogger(__name__)
 
 POOL_TTL = 30 * 60
 POOL_SIZE = 80
-STYLE_RECALL_CAP = 60
+STYLE_RECALL_CAP = 45
+ITEMCF_RECALL_CAP = 25
 HOT_WINDOW_DAYS = 30
 HOT_RECALL_LIMIT = 40
 FRESH_RECALL_LIMIT = 40
@@ -92,13 +102,40 @@ async def record_exposed_ids(
         logger.warning("Recommendation exposure write failed; ignoring")
 
 
+async def recall_itemcf_scores(
+    session: AsyncSession,
+    profile: UserProfile,
+    *,
+    limit: int = 40,
+) -> dict[int, float]:
+    """ItemCF collaborative recall weighted by time-decayed seed song scores."""
+    seed_ids = profile.top_seed_song_ids(limit=12)
+    if not seed_ids:
+        return {}
+    stmt = select(
+        SongSimilarity.song_id,
+        SongSimilarity.similar_song_id,
+        SongSimilarity.score,
+    ).where(SongSimilarity.song_id.in_(seed_ids))
+    if profile.favorite_song_ids:
+        stmt = stmt.where(SongSimilarity.similar_song_id.not_in(profile.favorite_song_ids))
+
+    aggregated: dict[int, float] = {}
+    for seed_id, candidate_id, sim_score in (await session.execute(stmt)).all():
+        weight = profile.song_scores.get(seed_id, 1.0)
+        aggregated[candidate_id] = aggregated.get(candidate_id, 0.0) + weight * float(sim_score)
+
+    ranked = sorted(aggregated.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
+    return {song_id: round(score, 6) for song_id, score in ranked}
+
+
 async def recall_personal_candidate_ids(
     session: AsyncSession,
     profile: UserProfile,
     *,
     limit: int = POOL_SIZE,
 ) -> list[int]:
-    """Multi-path recall: top genres + top artists, excluding already-favorited songs."""
+    """Multi-path recall: top genres + ItemCF neighbors + top artists (excluding favorites)."""
     exclude = profile.favorite_song_ids
     order = (Song.release_time.desc().nulls_last(), Song.id.desc())
 
@@ -111,6 +148,8 @@ async def recall_personal_candidate_ids(
         if exclude:
             stmt = stmt.where(Song.id.not_in(exclude))
         style_ids = list(await session.scalars(stmt.order_by(*order).limit(limit)))
+
+    cf_ids = list((await recall_itemcf_scores(session, profile, limit=limit)).keys())
 
     artist_ids: list[int] = []
     if profile.artist_weights:
@@ -127,25 +166,24 @@ async def recall_personal_candidate_ids(
             stmt = stmt.where(Song.id.not_in(exclude))
         artist_ids = list(await session.scalars(stmt.order_by(*order).limit(limit)))
 
-    style_quota = STYLE_RECALL_CAP if artist_ids else limit
     merged: list[int] = []
     seen: set[int] = set()
-    for sid in style_ids[:style_quota]:
-        if sid not in seen:
-            merged.append(sid)
-            seen.add(sid)
-    for sid in artist_ids:
-        if len(merged) >= limit:
-            break
-        if sid not in seen:
-            merged.append(sid)
-            seen.add(sid)
-    for sid in style_ids[style_quota:]:
-        if len(merged) >= limit:
-            break
-        if sid not in seen:
-            merged.append(sid)
-            seen.add(sid)
+
+    def take(source: list[int], quota: int):
+        added = 0
+        for sid in source:
+            if len(merged) >= limit or added >= quota:
+                break
+            if sid not in seen:
+                merged.append(sid)
+                seen.add(sid)
+                added += 1
+
+    take(style_ids, STYLE_RECALL_CAP if (cf_ids or artist_ids) else limit)
+    take(cf_ids, ITEMCF_RECALL_CAP)
+    take(artist_ids, limit - len(merged))
+    take(style_ids, limit - len(merged))
+    take(cf_ids, limit - len(merged))
     return merged
 
 
@@ -270,13 +308,15 @@ async def recommend_songs(
     exclude = profile.favorite_song_ids if profile else set()
 
     personal_ids: list[int] = []
+    cf_scores: dict[int, float] = {}
     if profile is not None and profile.has_preferences:
         personal_ids = await cached_personal_pool(session, redis, profile)
+        cf_scores = await recall_itemcf_scores(session, profile)
 
     hot_fresh_ids, hot_counts = await recall_hot_and_fresh(
         session, exclude_ids=exclude, now=now
     )
-    all_ids = list(dict.fromkeys([*personal_ids, *hot_fresh_ids]))
+    all_ids = list(dict.fromkeys([*personal_ids, *cf_scores.keys(), *hot_fresh_ids]))
     rows, song_styles, song_artists = await _hydrate_candidates(session, all_ids)
     exposed_ids = await get_exposed_ids(redis, user_id) if user_id is not None else set()
 
@@ -287,6 +327,7 @@ async def recommend_songs(
         song_artists=song_artists,
         hot_counts=hot_counts,
         exposed_ids=exposed_ids,
+        cf_scores=cf_scores,
         today=now.date(),
     )
     selected = diversify_and_select(personalized, exploration, limit=limit)

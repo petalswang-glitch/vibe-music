@@ -7,10 +7,11 @@ from datetime import date
 from app.services.recommend.profile import UserProfile
 
 # Configurable scoring weights (normalized per-signal in [0, 1])
-W_STYLE = 0.45
-W_ARTIST = 0.30
-W_HOT = 0.15
-W_FRESHNESS = 0.10
+W_STYLE = 0.35
+W_ARTIST = 0.20
+W_ITEMCF = 0.25
+W_HOT = 0.12
+W_FRESHNESS = 0.08
 PENALTY_RECENT_24H = 0.25
 PENALTY_EXPOSED = 0.20
 BONUS_PLAYABLE_AUDIO = 0.05
@@ -41,6 +42,7 @@ def score_candidates(
     song_artists: dict[int, set[int]],
     hot_counts: dict[int, int],
     exposed_ids: set[int],
+    cf_scores: dict[int, float] | None = None,
     today: date | None = None,
 ) -> tuple[list[ScoredCandidate], list[ScoredCandidate]]:
     """Score candidates and split into (personalized_ranked, exploration_ranked)."""
@@ -49,6 +51,7 @@ def score_candidates(
     max_artist = (
         max(profile.artist_weights.values()) if (profile and profile.artist_weights) else 0.0
     )
+    max_cf = max(cf_scores.values()) if cf_scores else 0.0
     max_hot = max(hot_counts.values()) if hot_counts else 0
     recent_24h = profile.recent_played_24h if profile else set()
 
@@ -75,6 +78,7 @@ def score_candidates(
             )
             artist_norm = matched_artist / max_artist
 
+        cf_norm = (cf_scores.get(sid, 0.0) / max_cf) if (cf_scores and max_cf > 0) else 0.0
         hot_norm = (
             math.log1p(hot_counts.get(sid, 0)) / math.log1p(max_hot) if max_hot > 0 else 0.0
         )
@@ -83,6 +87,7 @@ def score_candidates(
         total = (
             W_STYLE * style_norm
             + W_ARTIST * artist_norm
+            + W_ITEMCF * cf_norm
             + W_HOT * hot_norm
             + W_FRESHNESS * fresh
         )
@@ -93,7 +98,7 @@ def score_candidates(
         if sid in exposed_ids:
             total -= PENALTY_EXPOSED
 
-        is_personal_match = (style_norm > 0.0) or (artist_norm > 0.0)
+        is_personal_match = (style_norm > 0.0) or (artist_norm > 0.0) or (cf_norm > 0.0)
         candidate = ScoredCandidate(
             song_id=sid,
             artist_id=primary_artist,

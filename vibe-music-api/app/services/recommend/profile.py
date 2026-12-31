@@ -60,7 +60,7 @@ class UserProfile:
 
     @property
     def has_preferences(self) -> bool:
-        return bool(self.style_weights or self.artist_weights)
+        return bool(self.style_weights or self.artist_weights or self.song_scores)
 
     def top_style_ids(self, limit: int = 8) -> list[int]:
         ranked = sorted(self.style_weights.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -70,10 +70,15 @@ class UserProfile:
         ranked = sorted(self.artist_weights.items(), key=lambda kv: (-kv[1], kv[0]))
         return [artist_id for artist_id, _ in ranked[:limit]]
 
+    def top_seed_song_ids(self, limit: int = 12) -> list[int]:
+        ranked = sorted(self.song_scores.items(), key=lambda kv: (-kv[1], kv[0]))
+        return [song_id for song_id, _ in ranked[:limit]]
+
     def fingerprint(self) -> str:
         # Quantize weights slightly so tiny time-decay ticks do not thrash cache keys.
         payload = {
             "fav": sorted(self.favorite_song_ids),
+            "seeds": self.top_seed_song_ids(limit=12),
             "styles": [(sid, round(w, 1)) for sid, w in sorted(self.style_weights.items())],
             "artists": [(aid, round(w, 1)) for aid, w in sorted(self.artist_weights.items())],
         }

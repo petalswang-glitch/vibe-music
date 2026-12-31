@@ -1,7 +1,7 @@
 from app.models.account import Admin, User
 from app.models.agent import UserAgentConfig
 from app.models.community import Banner, Comment, CommentLike, Favorite, Feedback
-from app.models.listening import ListeningHistory
+from app.models.listening import ListeningHistory, SongSimilarity
 from app.models.music import (
     Album,
     Artist,
@@ -32,6 +32,7 @@ __all__ = [
     "PlaylistBinding",
     "Song",
     "SongArtist",
+    "SongSimilarity",
     "Style",
     "User",
     "UserAgentConfig",
