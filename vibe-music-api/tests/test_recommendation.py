@@ -12,6 +12,7 @@ from test_favorite import other_identity
 
 from app.models import Artist, Favorite, Genre, Playlist, Song, Style
 from app.services import recommendation as service
+from app.services.recommend import recall as recall_module
 
 
 @pytest_asyncio.fixture
@@ -47,8 +48,13 @@ async def library(account):
     return songs, styles
 
 
+async def _user_pool_key(session, user_id: int) -> str:
+    profile = await service.build_user_profile(session, user_id)
+    return service.pool_key(user_id, profile.fingerprint())
+
+
 async def test_pool_latest_80_hit_ttl_and_metadata_hydration(account, library, monkeypatch):
-    songs, styles = library
+    songs, _ = library
     token = await login(account)
     client, redis = account["client"], account["redis"]
     url = "/song/getRecommendedSongs"
@@ -56,14 +62,15 @@ async def test_pool_latest_80_hit_ttl_and_metadata_hydration(account, library, m
     assert first.headers["cache-control"] == "private, no-store"
     rows = first.json()["data"]
     assert len(rows) == 20 and len({row["songId"] for row in rows}) == 20
-    expected = {song.id for song in songs[15:95]}
-    assert {row["songId"] for row in rows} <= expected
-    key = service.pool_key(account["user"].id, [songs[0].id], [styles[0].id])
-    assert set(json.loads(await redis.get(key))) == expected
+    assert {row["songId"] for row in rows} <= {song.id for song in songs[1:95]}
+    key = await _user_pool_key(account["session"], account["user"].id)
+    cached_ids = json.loads(await redis.get(key))
+    assert len(cached_ids) == service.POOL_SIZE
+    assert songs[0].id not in cached_ids
     assert 1700 <= await redis.ttl(key) <= 1800
     spy = AsyncMock(side_effect=AssertionError("cache hit must not rebuild candidates"))
-    monkeypatch.setattr(service, "candidate_ids", spy)
-    for song in songs[15:95]:
+    monkeypatch.setattr(recall_module, "recall_personal_candidate_ids", spy)
+    for song in songs:
         song.album = "Updated album"
     await account["session"].flush()
     second = await client.get(url, headers=bearer(token))
@@ -72,12 +79,12 @@ async def test_pool_latest_80_hit_ttl_and_metadata_hydration(account, library, m
 
 
 async def test_preferences_change_and_other_user_do_not_reuse_pool(account, library):
-    songs, styles = library
+    songs, _ = library
     token = await login(account)
     client, redis = account["client"], account["redis"]
     url = "/song/getRecommendedSongs"
     await client.get(url, headers=bearer(token))
-    old = service.pool_key(account["user"].id, [songs[0].id], [styles[0].id])
+    old = await _user_pool_key(account["session"], account["user"].id)
     params = {"songId": songs[94].id}
     assert (
         await client.post("/favorite/collectSong", params=params, headers=bearer(token))
@@ -86,38 +93,45 @@ async def test_preferences_change_and_other_user_do_not_reuse_pool(account, libr
     await redis.set(old, json.dumps([songs[94].id]), ex=1800)
     own = (await client.get(url, headers=bearer(token))).json()["data"]
     assert songs[94].id not in {row["songId"] for row in own}
-    new = service.pool_key(account["user"].id, [songs[0].id, songs[94].id], [styles[0].id])
-    assert len(json.loads(await redis.get(new))) == 80
+    new = await _user_pool_key(account["session"], account["user"].id)
+    assert new != old
+    assert len(json.loads(await redis.get(new))) == service.POOL_SIZE
+
     other, other_token = await other_identity(account)
     account["session"].add(
         Favorite(user_id=other.id, type=0, song_id=songs[95].id, create_time=datetime.now())
     )
     await account["session"].flush()
     result = (await client.get(url, headers=bearer(other_token))).json()["data"]
-    # Four matching candidates lead, followed by the original random fallback.
-    assert {song.id for song in songs[96:]} <= {row["songId"] for row in result}
-    key = service.pool_key(other.id, [songs[95].id], [styles[1].id])
-    assert set(json.loads(await redis.get(key))) == {song.id for song in songs[96:]}
+    # Four matching style+artist candidates lead the recommendation list.
+    assert {song.id for song in songs[96:]} == {row["songId"] for row in result[:4]}
+    other_key = await _user_pool_key(account["session"], other.id)
+    assert {song.id for song in songs[96:]} <= set(json.loads(await redis.get(other_key)))
 
 
 @pytest.mark.parametrize(
     "bad", ["not-json", "{}", "[true]", "[1,1]", "[-1]", "[999999999]", "[999999999999999999999]"]
 )
 async def test_corrupt_or_deleted_cached_candidates_rebuild(account, library, bad):
-    songs, styles = library
-    key = service.pool_key(account["user"].id, [songs[0].id], [styles[0].id])
+    songs, _ = library
+    key = await _user_pool_key(account["session"], account["user"].id)
     await account["redis"].set(key, bad, ex=1800)
     result = await service.songs(account["session"], account["user"].id, account["redis"])
     assert len(result) == 20
-    assert set(json.loads(await account["redis"].get(key))) == {song.id for song in songs[15:95]}
+    rebuilt = json.loads(await account["redis"].get(key))
+    assert len(rebuilt) == service.POOL_SIZE and songs[0].id not in rebuilt
 
 
 async def test_random_branches_empty_pool_and_cache_outage(account, library):
-    songs, _ = library
     session, redis = account["session"], account["redis"]
     broken = AsyncMock()
     broken.get.side_effect = ConnectionError("cache offline")
     broken.set.side_effect = ConnectionError("cache offline")
+    broken.zrangebyscore.side_effect = ConnectionError("cache offline")
+    broken.zremrangebyscore.side_effect = ConnectionError("cache offline")
+    broken.zadd.side_effect = ConnectionError("cache offline")
+    broken.zremrangebyrank.side_effect = ConnectionError("cache offline")
+    broken.expire.side_effect = ConnectionError("cache offline")
     assert len(await service.songs(session, account["user"].id, broken)) == 20
     assert len(await service.songs(session, None, broken)) == 20
     await session.execute(delete(Genre))
@@ -128,13 +142,26 @@ async def test_random_branches_empty_pool_and_cache_outage(account, library):
     assert await service.songs(session, account["user"].id, redis) == []
 
 
-async def test_empty_matching_pool_uses_random_without_empty_cache(account, library):
-    songs, styles = library
+async def test_empty_matching_pool_uses_fallback_without_empty_cache(account, library):
     session, redis = account["session"], account["redis"]
-    await session.execute(delete(Genre).where(Genre.song_id != songs[0].id))
+    solo_artist = Artist(name="Isolated Artist " + account["tag"])
+    solo_style = Style(name="solo-style-" + account["tag"])
+    session.add_all([solo_artist, solo_style])
+    await session.flush()
+    solo_song = Song(artist_id=solo_artist.id, name="Only Song", album="Solo")
+    session.add(solo_song)
+    await session.flush()
+    session.add(Genre(song_id=solo_song.id, style_id=solo_style.id))
+    await session.execute(delete(Favorite).where(Favorite.user_id == account["user"].id))
+    session.add(
+        Favorite(
+            user_id=account["user"].id, type=0, song_id=solo_song.id, create_time=datetime.now()
+        )
+    )
+    await session.flush()
     rows = await service.songs(session, account["user"].id, redis)
     assert len(rows) == 20
-    key = service.pool_key(account["user"].id, [songs[0].id], [styles[0].id])
+    key = await _user_pool_key(session, account["user"].id)
     assert await redis.get(key) is None
 
 
@@ -156,7 +183,6 @@ async def test_playlist_uses_real_style_excludes_favorites_and_fills(account, st
             create_time=datetime.now(),
         )
     )
-    # Legacy MySQL style comparison ignores case and accents.
     playlists[1].style = variant
     await session.flush()
     public = (
