@@ -28,6 +28,7 @@ class SongQuery(ApiModel):
     song_name: str | None = None
     artist_name: str | None = None
     album: str | None = None
+    keyword: str | None = None
 
 
 class SongView(ApiModel):

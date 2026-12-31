@@ -30,9 +30,7 @@ function LibraryResults({ keyword }: { keyword: string }) {
         {
           pageNum: page,
           pageSize: size,
-          songName: keyword,
-          artistName: "",
-          album: "",
+          ...(keyword.trim() ? { keyword: keyword.trim() } : {}),
         },
         signal,
       ),

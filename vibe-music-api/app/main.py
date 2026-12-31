@@ -30,6 +30,7 @@ from app.api.routes import (
     favorite,
     health,
     media,
+    search,
     song,
     user_playlist,
 )
@@ -154,6 +155,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(agent.router)
     application.include_router(agent_config.router)
     application.include_router(song.router)
+    application.include_router(search.router)
     application.include_router(catalogue.router)
     application.include_router(album.router)
     application.include_router(user_playlist.router)

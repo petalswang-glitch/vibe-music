@@ -10,15 +10,18 @@ import type { Song } from "@/types/song";
 import { FavoriteButton } from "@/components/favorite-button";
 import { AddToPlaylistButton } from "@/components/add-to-playlist-button";
 import { AuthDialog } from "@/components/auth-dialog";
+import { HighlightText } from "@/components/highlight-text";
 import { useAuth } from "@/providers/auth-provider";
 
 export function SongTable({
   songs,
   offset = 0,
+  highlightQuery,
   renderExtraActions,
 }: {
   songs: Song[];
   offset?: number;
+  highlightQuery?: string;
   renderExtraActions?: (song: Song, index: number) => ReactNode;
 }) {
   const playQueue = usePlayer((state) => state.playQueue);
@@ -108,15 +111,15 @@ export function SongTable({
                     <span
                       className={`font-medium ${currentId === song.songId ? "text-primary" : ""}`}
                     >
-                      {song.songName}
+                      <HighlightText text={song.songName} query={highlightQuery} />
                     </span>
                   </div>
                 </td>
                 <td className="px-4 py-4 text-muted-foreground">
-                  {song.artistName ?? "未知歌手"}
+                  <HighlightText text={song.artistName ?? "未知歌手"} query={highlightQuery} />
                 </td>
                 <td className="px-4 py-4 text-muted-foreground">
-                  {song.album}
+                  <HighlightText text={song.album} query={highlightQuery} />
                 </td>
                 <td className="px-4 py-4 text-right tabular-nums text-muted-foreground">
                   {formatDuration(song.duration)}
