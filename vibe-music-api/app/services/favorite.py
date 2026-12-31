@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, func, literal, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,25 +20,44 @@ async def change(session: AsyncSession, user_id: int, target_id: int, *, kind: i
         if not removed.rowcount:
             raise BusinessError("删除失败")
     else:
-        if await session.scalar(select(Favorite.id).where(condition).limit(1)):
-            raise BusinessError("添加失败")
         model = Song if kind == 0 else Playlist
         if await session.get(model, target_id) is None:
             raise BusinessError("添加失败")
-        session.add(
-            Favorite(
+        conflict_cols = (
+            [Favorite.user_id, Favorite.song_id]
+            if kind == 0
+            else [Favorite.user_id, Favorite.playlist_id]
+        )
+        stmt = (
+            insert(Favorite)
+            .values(
                 user_id=user_id,
                 type=kind,
                 song_id=target_id if kind == 0 else None,
                 playlist_id=target_id if kind == 1 else None,
                 create_time=datetime.now(UTC),
             )
+            .on_conflict_do_nothing(
+                index_elements=conflict_cols,
+                index_where=(Favorite.type == kind),
+            )
+            .returning(Favorite.id)
         )
+        try:
+            inserted_id = await session.scalar(stmt)
+            if inserted_id is None:
+                await session.rollback()
+                raise BusinessError("添加失败")
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise BusinessError("添加失败") from None
+        return
     try:
         await session.commit()
     except IntegrityError:
         await session.rollback()
-        raise BusinessError("添加失败" if collect else "删除失败") from None
+        raise BusinessError("删除失败") from None
 
 
 def owned_selection(user_id: int, kind: int):

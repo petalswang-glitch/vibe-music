@@ -20,13 +20,14 @@ from app.schemas.search import (
     SearchPlaylistSection,
     SearchPlaylistView,
     SearchSongSection,
+    SearchSongView,
     SearchSort,
     SearchType,
     SuggestItem,
     SuggestResponse,
     UnifiedSearchResponse,
 )
-from app.schemas.song import SongView
+from app.services.pinyin_utils import extract_lyric_snippet
 from app.services.recommend.profile import build_user_profile
 from app.services.search_ranker import (
     compute_text_score,
@@ -66,20 +67,33 @@ def _song_token_filter(token: str):
     co_artist_ids = (
         select(SongArtist.song_id)
         .join(Artist, Artist.id == SongArtist.artist_id)
-        .where(_like_match(Artist.name, token))
+        .where(
+            or_(
+                _like_match(Artist.name, token),
+                _like_match(Artist.name_pinyin, token),
+                _like_match(Artist.name_initials, token),
+            )
+        )
     )
     style_song_ids = (
         select(Genre.song_id)
         .join(Style, Style.id == Genre.style_id)
         .where(_like_match(Style.name, token))
     )
-    return or_(
+    clauses = [
         _like_match(Song.name, token),
+        _like_match(Song.name_pinyin, token),
+        _like_match(Song.name_initials, token),
         _like_match(Artist.name, token),
+        _like_match(Artist.name_pinyin, token),
+        _like_match(Artist.name_initials, token),
         _like_match(Song.album, token),
         Song.id.in_(co_artist_ids),
         Song.id.in_(style_song_ids),
-    )
+    ]
+    if len(token) >= 2:
+        clauses.append(and_(Song.lyric.is_not(None), _like_match(Song.lyric, token)))
+    return or_(*clauses)
 
 
 async def _record_search_query(redis: Redis | None, raw_query: str) -> None:
@@ -110,6 +124,11 @@ async def _search_songs(
     base_sel = repository.song_selection().add_columns(
         Song.artist_id.label("_artist_id"),
         Song.audio_key.label("_audio_key"),
+        Song.name_pinyin.label("_song_pinyin"),
+        Song.name_initials.label("_song_initials"),
+        Song.lyric.label("_lyric"),
+        Artist.name_pinyin.label("_artist_pinyin"),
+        Artist.name_initials.label("_artist_initials"),
     )
     exact_filter = (
         and_(*(_song_token_filter(tok) for tok in tokens))
@@ -165,15 +184,27 @@ async def _search_songs(
 
     song_artists: dict[int, set[int]] = {}
     song_artist_names: dict[int, list[str]] = {}
-    for sid, aid, aname in (
+    song_artist_pinyins: dict[int, list[str]] = {}
+    song_artist_initials: dict[int, list[str]] = {}
+    for sid, aid, aname, apy, ainit in (
         await session.execute(
-            select(SongArtist.song_id, SongArtist.artist_id, Artist.name)
+            select(
+                SongArtist.song_id,
+                SongArtist.artist_id,
+                Artist.name,
+                Artist.name_pinyin,
+                Artist.name_initials,
+            )
             .join(Artist, Artist.id == SongArtist.artist_id)
             .where(SongArtist.song_id.in_(song_ids))
         )
     ).all():
         song_artists.setdefault(sid, set()).add(aid)
         song_artist_names.setdefault(sid, []).append(aname)
+        if apy:
+            song_artist_pinyins.setdefault(sid, []).append(apy)
+        if ainit:
+            song_artist_initials.setdefault(sid, []).append(ainit)
 
     cutoff = datetime.now(UTC) - timedelta(days=30)
     hot_counts = {
@@ -181,7 +212,11 @@ async def _search_songs(
         for sid, cnt in (
             await session.execute(
                 select(PlayEvent.song_id, func.count(PlayEvent.id))
-                .where(PlayEvent.song_id.in_(song_ids), PlayEvent.created_at >= cutoff)
+                .where(
+                    PlayEvent.song_id.in_(song_ids),
+                    PlayEvent.created_at >= cutoff,
+                    PlayEvent.source != "skip",
+                )
                 .group_by(PlayEvent.song_id)
             )
         ).all()
@@ -198,13 +233,29 @@ async def _search_songs(
         sid = row["song_id"]
         primary_aid = row.pop("_artist_id")
         has_audio = bool(row.pop("_audio_key") or row.get("audio_url"))
+        song_pinyin = row.pop("_song_pinyin", None)
+        song_initials = row.pop("_song_initials", None)
+        lyric = row.pop("_lyric", None)
+        primary_apy = row.pop("_artist_pinyin", None)
+        primary_ainit = row.pop("_artist_initials", None)
         artists_ids = set(song_artists.get(sid, set()))
         if primary_aid is not None:
             artists_ids.add(primary_aid)
         artist_names = list(song_artist_names.get(sid, []))
         if row.get("artist_name") and row["artist_name"] not in artist_names:
             artist_names.insert(0, row["artist_name"])
+        artist_pinyins = list(song_artist_pinyins.get(sid, []))
+        if primary_apy and primary_apy not in artist_pinyins:
+            artist_pinyins.insert(0, primary_apy)
+        artist_inits = list(song_artist_initials.get(sid, []))
+        if primary_ainit and primary_ainit not in artist_inits:
+            artist_inits.insert(0, primary_ainit)
 
+        snippet = (
+            extract_lyric_snippet(lyric, tokens, query_norm=query_norm)
+            if (lyric and any(len(t) >= 2 for t in tokens))
+            else None
+        )
         t_score = compute_text_score(
             query_norm,
             tokens,
@@ -212,8 +263,15 @@ async def _search_songs(
             artist_names=artist_names,
             album=row.get("album") or "",
             style_names=song_style_names.get(sid, []),
+            title_pinyin=song_pinyin,
+            title_initials=song_initials,
+            artist_pinyins=artist_pinyins,
+            artist_initials=artist_inits,
+            lyric_matched=bool(snippet),
             trgm_sim=trgm_scores.get(sid, 0.0),
         )
+        # Only expose lyric preview when lyric meaningfully contributed or matched non-exact hits.
+        row["matched_lyric"] = snippet if (snippet and t_score < 92.0) else None
         key = score_song_hit(
             text_score=t_score,
             sort=sort,
@@ -230,7 +288,7 @@ async def _search_songs(
 
     ranked.sort(key=lambda item: item[0], reverse=True)
     start = (page_num - 1) * page_size
-    page_rows = [SongView(**row) for _, row in ranked[start : start + page_size]]
+    page_rows = [SearchSongView(**row) for _, row in ranked[start : start + page_size]]
     return SearchSongSection(total=len(ranked), items=page_rows)
 
 
@@ -244,6 +302,8 @@ def _rank_simple_entity(
             tokens,
             title=row.get(field) or "",
             artist_names=[row["artist_name"]] if row.get("artist_name") else [],
+            title_pinyin=row.pop("_pinyin", None),
+            title_initials=row.pop("_initials", None),
             trgm_sim=float(row.pop("_trgm_sim", 0.0) or 0.0),
         )
         scored.append(((round(t_score, 4), -row[id_field]), row))
@@ -261,9 +321,20 @@ async def _search_artists(
         Artist.name.label("artist_name"),
         Artist.avatar,
         Artist.area,
+        Artist.name_pinyin.label("_pinyin"),
+        Artist.name_initials.label("_initials"),
         func.public.similarity(_norm_col(Artist.name), query_norm).label("_trgm_sim"),
     )
-    cond = and_(*(_like_match(Artist.name, t) for t in tokens))
+    cond = and_(
+        *(
+            or_(
+                _like_match(Artist.name, t),
+                _like_match(Artist.name_pinyin, t),
+                _like_match(Artist.name_initials, t),
+            )
+            for t in tokens
+        )
+    )
     if len(query_norm) >= TRGM_MIN_LEN:
         cond = or_(cond, _trgm_match(Artist.name, query_norm))
     rows = await repository.mappings(session, stmt.where(cond).limit(100))
@@ -515,7 +586,7 @@ async def hot_search(
         chart_names = await session.scalars(
             select(Song.name)
             .join(PlayEvent, PlayEvent.song_id == Song.id)
-            .where(PlayEvent.created_at >= cutoff)
+            .where(PlayEvent.created_at >= cutoff, PlayEvent.source != "skip")
             .group_by(Song.id, Song.name)
             .order_by(func.count(PlayEvent.id).desc(), Song.id.asc())
             .limit(limit)

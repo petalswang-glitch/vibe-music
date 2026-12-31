@@ -12,10 +12,12 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    event,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.services.pinyin_utils import build_pinyin_fields
 
 
 class Artist(Base):
@@ -23,6 +25,8 @@ class Artist(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     name: Mapped[str] = mapped_column(String(100), index=True)
+    name_pinyin: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    name_initials: Mapped[str | None] = mapped_column(String(128), nullable=True)
     gender: Mapped[int | None] = mapped_column(Integer)
     avatar: Mapped[str | None] = mapped_column(String(255))
     birth: Mapped[date | None] = mapped_column(Date)
@@ -63,6 +67,8 @@ class Song(Base):
         ForeignKey("tb_album.id", ondelete="SET NULL", onupdate="CASCADE"), nullable=True
     )
     name: Mapped[str] = mapped_column(String(255))
+    name_pinyin: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    name_initials: Mapped[str | None] = mapped_column(String(128), nullable=True)
     album: Mapped[str] = mapped_column(String(255))
     lyric: Mapped[str | None] = mapped_column(Text)
     duration: Mapped[str | None] = mapped_column(String(10))
@@ -145,3 +151,14 @@ class PlaylistBinding(Base):
         ForeignKey("tb_song.id", ondelete="CASCADE", onupdate="RESTRICT"), primary_key=True
     )
     position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+def _sync_pinyin_fields(_mapper, _connection, target):
+    pinyin, initials = build_pinyin_fields(getattr(target, "name", None))
+    target.name_pinyin = pinyin
+    target.name_initials = initials
+
+
+for _model in (Artist, Song):
+    event.listen(_model, "before_insert", _sync_pinyin_fields)
+    event.listen(_model, "before_update", _sync_pinyin_fields)

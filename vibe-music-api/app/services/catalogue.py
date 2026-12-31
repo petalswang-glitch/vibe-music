@@ -78,7 +78,23 @@ async def artist_detail(session: AsyncSession, artist_id):
     return Result(data=ArtistDetailView(**data))
 
 
-async def song_detail(session: AsyncSession, song_id, *, user_id=None):
+async def song_detail(session: AsyncSession, song_id, *, user_id=None, cache=None):
+    if cache is not None:
+        meta = await cache.get_or_load(
+            f"cache:song:meta:v1:{song_id}",
+            lambda: repository.song_meta(session, song_id),
+            l1_ttl=20.0,
+            l2_ttl=600,
+            jitter=120,
+            null_ttl=60,
+        )
+        if meta is None:
+            return Result(data=None)
+        data = {
+            **meta,
+            "comments": await repository.comments(session, song_id=song_id, user_id=user_id),
+        }
+        return Result(data=SongDetailView(**data))
     data = await repository.song_detail(session, song_id, user_id=user_id)
     return Result(data=SongDetailView(**data) if data is not None else None)
 

@@ -18,14 +18,19 @@ from app.models import (
     PlaylistBinding,
     Song,
     SongArtist,
+    UserDislike,
 )
 
 WEIGHT_FAVORITE = 5.0
 WEIGHT_PLAYLIST = 4.0
 WEIGHT_PLAY = 2.0
+WEIGHT_SKIP = 1.0
+WEIGHT_DISLIKE = 2.0
 MAX_PLAY_EVENTS_PER_SONG = 5
+MAX_SKIP_EVENTS_PER_SONG = 2
 HALF_LIFE_DAYS = 21.0
 PLAY_EVENT_LOOKBACK_DAYS = 90
+SKIP_LOOKBACK_DAYS = 30
 
 
 def _ensure_utc(value: datetime | None, fallback: datetime) -> datetime:
@@ -53,14 +58,29 @@ def time_decay(
 class UserProfile:
     user_id: int
     favorite_song_ids: set[int] = field(default_factory=set)
+    disliked_song_ids: set[int] = field(default_factory=set)
+    skipped_song_ids: set[int] = field(default_factory=set)
     recent_played_24h: set[int] = field(default_factory=set)
     song_scores: dict[int, float] = field(default_factory=dict)
     style_weights: dict[int, float] = field(default_factory=dict)
     artist_weights: dict[int, float] = field(default_factory=dict)
+    negative_style_weights: dict[int, float] = field(default_factory=dict)
+    negative_artist_weights: dict[int, float] = field(default_factory=dict)
+
+    @property
+    def excluded_song_ids(self) -> set[int]:
+        return self.favorite_song_ids | self.disliked_song_ids
 
     @property
     def has_preferences(self) -> bool:
-        return bool(self.style_weights or self.artist_weights or self.song_scores)
+        return bool(
+            self.style_weights
+            or self.artist_weights
+            or self.song_scores
+            or self.disliked_song_ids
+            or self.negative_style_weights
+            or self.negative_artist_weights
+        )
 
     def top_style_ids(self, limit: int = 8) -> list[int]:
         ranked = sorted(self.style_weights.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -78,9 +98,16 @@ class UserProfile:
         # Quantize weights slightly so tiny time-decay ticks do not thrash cache keys.
         payload = {
             "fav": sorted(self.favorite_song_ids),
+            "disliked": sorted(self.disliked_song_ids),
             "seeds": self.top_seed_song_ids(limit=12),
             "styles": [(sid, round(w, 1)) for sid, w in sorted(self.style_weights.items())],
             "artists": [(aid, round(w, 1)) for aid, w in sorted(self.artist_weights.items())],
+            "neg_s": [
+                (sid, round(w, 1)) for sid, w in sorted(self.negative_style_weights.items())
+            ],
+            "neg_a": [
+                (aid, round(w, 1)) for aid, w in sorted(self.negative_artist_weights.items())
+            ],
         }
         return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
 
@@ -123,11 +150,15 @@ async def build_user_profile(
         score = WEIGHT_PLAYLIST * time_decay(updated, current)
         profile.song_scores[song_id] = profile.song_scores.get(song_id, 0.0) + score
 
-    # 3. Play events (+2 per play, capped to prevent replay spam)
+    # 3. Positive play events (+2 per play, capped to prevent replay spam)
     event_rows = (
         await session.execute(
             select(PlayEvent.song_id, PlayEvent.created_at)
-            .where(PlayEvent.user_id == user_id, PlayEvent.created_at >= cutoff_events)
+            .where(
+                PlayEvent.user_id == user_id,
+                PlayEvent.created_at >= cutoff_events,
+                PlayEvent.source != "skip",
+            )
             .order_by(PlayEvent.created_at.desc())
             .limit(300)
         )
@@ -166,43 +197,93 @@ async def build_user_profile(
         score = WEIGHT_PLAY * effective * time_decay(ts, current)
         profile.song_scores[song_id] = profile.song_scores.get(song_id, 0.0) + score
 
-    if not profile.song_scores:
-        return profile
+    # 5. Negative signals: explicit dislikes (-2) and short-play skips (-1)
+    neg_song_scores: dict[int, float] = {}
+    dislike_rows = (
+        await session.execute(
+            select(UserDislike.song_id, UserDislike.created_at).where(
+                UserDislike.user_id == user_id
+            )
+        )
+    ).all()
+    for song_id, created_at in dislike_rows:
+        profile.disliked_song_ids.add(song_id)
+        neg_song_scores[song_id] = (
+            neg_song_scores.get(song_id, 0.0) + WEIGHT_DISLIKE * time_decay(created_at, current)
+        )
 
-    seed_ids = list(profile.song_scores.keys())
+    cutoff_skips = current - timedelta(days=SKIP_LOOKBACK_DAYS)
+    skip_rows = (
+        await session.execute(
+            select(PlayEvent.song_id, PlayEvent.created_at)
+            .where(
+                PlayEvent.user_id == user_id,
+                PlayEvent.source == "skip",
+                PlayEvent.created_at >= cutoff_skips,
+            )
+            .order_by(PlayEvent.created_at.desc())
+            .limit(100)
+        )
+    ).all()
+    skip_counts: dict[int, int] = {}
+    for song_id, created_at in skip_rows:
+        profile.skipped_song_ids.add(song_id)
+        cnt = skip_counts.get(song_id, 0)
+        if cnt < MAX_SKIP_EVENTS_PER_SONG:
+            skip_counts[song_id] = cnt + 1
+            neg_song_scores[song_id] = (
+                neg_song_scores.get(song_id, 0.0) + WEIGHT_SKIP * time_decay(created_at, current)
+            )
+
+    all_seed_ids = list(set(profile.song_scores.keys()) | set(neg_song_scores.keys()))
+    if not all_seed_ids:
+        return profile
 
     # Aggregate style weights from tb_genre
     genre_rows = (
         await session.execute(
-            select(Genre.song_id, Genre.style_id).where(Genre.song_id.in_(seed_ids))
+            select(Genre.song_id, Genre.style_id).where(Genre.song_id.in_(all_seed_ids))
         )
     ).all()
     for song_id, style_id in genre_rows:
-        weight = profile.song_scores.get(song_id, 0.0)
-        profile.style_weights[style_id] = profile.style_weights.get(style_id, 0.0) + weight
+        pos_w = profile.song_scores.get(song_id, 0.0)
+        if pos_w > 0:
+            profile.style_weights[style_id] = profile.style_weights.get(style_id, 0.0) + pos_w
+        neg_w = neg_song_scores.get(song_id, 0.0)
+        if neg_w > 0:
+            profile.negative_style_weights[style_id] = (
+                profile.negative_style_weights.get(style_id, 0.0) + neg_w
+            )
 
     # Aggregate artist weights from tb_song + tb_song_artist
     song_artists: dict[int, set[int]] = {}
     for song_id, artist_id in (
-        await session.execute(select(Song.id, Song.artist_id).where(Song.id.in_(seed_ids)))
+        await session.execute(select(Song.id, Song.artist_id).where(Song.id.in_(all_seed_ids)))
     ).all():
         if artist_id is not None:
             song_artists.setdefault(song_id, set()).add(artist_id)
     for song_id, artist_id in (
         await session.execute(
             select(SongArtist.song_id, SongArtist.artist_id).where(
-                SongArtist.song_id.in_(seed_ids)
+                SongArtist.song_id.in_(all_seed_ids)
             )
         )
     ).all():
         song_artists.setdefault(song_id, set()).add(artist_id)
 
     for song_id, artists in song_artists.items():
-        weight = profile.song_scores.get(song_id, 0.0)
-        per_artist = weight / max(len(artists), 1)
-        for artist_id in artists:
-            profile.artist_weights[artist_id] = (
-                profile.artist_weights.get(artist_id, 0.0) + per_artist
-            )
+        divisor = max(len(artists), 1)
+        pos_w = profile.song_scores.get(song_id, 0.0)
+        if pos_w > 0:
+            for artist_id in artists:
+                profile.artist_weights[artist_id] = (
+                    profile.artist_weights.get(artist_id, 0.0) + pos_w / divisor
+                )
+        neg_w = neg_song_scores.get(song_id, 0.0)
+        if neg_w > 0:
+            for artist_id in artists:
+                profile.negative_artist_weights[artist_id] = (
+                    profile.negative_artist_weights.get(artist_id, 0.0) + neg_w / divisor
+                )
 
     return profile

@@ -1,7 +1,7 @@
 from app.models.account import Admin, User
 from app.models.agent import UserAgentConfig
 from app.models.community import Banner, Comment, CommentLike, Favorite, Feedback
-from app.models.listening import ListeningHistory, SongSimilarity
+from app.models.listening import ListeningHistory, SongSimilarity, UserDislike
 from app.models.music import (
     Album,
     Artist,
@@ -12,7 +12,7 @@ from app.models.music import (
     SongArtist,
     Style,
 )
-from app.models.ops import AuditLog, MediaGcOutbox, PlayEvent
+from app.models.ops import AuditLog, DigitalDrop, DropOrder, MediaGcOutbox, PlayEvent
 
 __all__ = [
     "Admin",
@@ -22,6 +22,8 @@ __all__ = [
     "Banner",
     "Comment",
     "CommentLike",
+    "DigitalDrop",
+    "DropOrder",
     "Favorite",
     "Feedback",
     "Genre",
@@ -36,4 +38,5 @@ __all__ = [
     "Style",
     "User",
     "UserAgentConfig",
+    "UserDislike",
 ]

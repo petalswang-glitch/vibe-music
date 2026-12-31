@@ -3,6 +3,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import get_cache
+from app.core.limits import peer
 from app.db.session import get_session
 from app.schemas.catalogue import (
     ArtistDetailView,
@@ -19,6 +21,7 @@ from app.schemas.song import PageResult, Result
 from app.services import catalogue as service
 from app.services.auth import optional_user_id
 from app.services.favorite import mark_songs, playlist_liked
+from app.services.redis_features import record_uv
 
 router = APIRouter(tags=["catalogue"])
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -81,9 +84,11 @@ async def recommended_songs(request: Request, response: Response, session: Sessi
 @router.get("/song/getSongDetail/{id}", response_model=Result[SongDetailView | None])
 async def song_detail(id: int, request: Request, response: Response, session: Session):
     user_id = await optional_user_id(request, session)
-    result = await service.song_detail(session, id, user_id=user_id)
+    result = await service.song_detail(session, id, user_id=user_id, cache=get_cache(request))
     if result.data:
         await mark_songs(session, user_id, [result.data])
+        viewer = f"u:{user_id}" if user_id is not None else f"ip:{peer(request)}"
+        await record_uv(getattr(request.app.state, "redis", None), "song", id, viewer)
     response.headers["Cache-Control"] = "private, no-store"
     return result
 

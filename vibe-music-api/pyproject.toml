@@ -29,6 +29,7 @@ dependencies = [
   "langgraph>=1.1,<2",
   "langchain-openai>=1,<2",
   "cryptography>=50.0.2,<51",
+  "pypinyin>=0.56.0",
 ]
 
 [dependency-groups]

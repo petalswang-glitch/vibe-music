@@ -14,6 +14,8 @@ W_HOT = 0.12
 W_FRESHNESS = 0.08
 PENALTY_RECENT_24H = 0.25
 PENALTY_EXPOSED = 0.20
+PENALTY_SKIPPED = 0.25
+PENALTY_NEGATIVE_PREF = 0.20
 BONUS_PLAYABLE_AUDIO = 0.05
 
 
@@ -54,6 +56,20 @@ def score_candidates(
     max_cf = max(cf_scores.values()) if cf_scores else 0.0
     max_hot = max(hot_counts.values()) if hot_counts else 0
     recent_24h = profile.recent_played_24h if profile else set()
+    skipped_ids = profile.skipped_song_ids if profile else set()
+    neg_style_max = (
+        max(profile.negative_style_weights.values())
+        if (profile and profile.negative_style_weights)
+        else 0.0
+    )
+    neg_style_denom = max(max_style, neg_style_max, 2.0)
+    neg_artist_denom = max(
+        max_artist,
+        max(profile.negative_artist_weights.values())
+        if (profile and profile.negative_artist_weights)
+        else 0.0,
+        2.0,
+    )
 
     personalized: list[ScoredCandidate] = []
     exploration: list[ScoredCandidate] = []
@@ -97,6 +113,16 @@ def score_candidates(
             total -= PENALTY_RECENT_24H
         if sid in exposed_ids:
             total -= PENALTY_EXPOSED
+        if sid in skipped_ids:
+            total -= PENALTY_SKIPPED
+        if profile and (profile.negative_style_weights or profile.negative_artist_weights):
+            neg_s = max((profile.negative_style_weights.get(st, 0.0) for st in styles), default=0.0)
+            neg_a = max(
+                (profile.negative_artist_weights.get(aid, 0.0) for aid in artists), default=0.0
+            )
+            neg_norm = min(1.0, max(neg_s / neg_style_denom, neg_a / neg_artist_denom))
+            if neg_norm > 0:
+                total -= PENALTY_NEGATIVE_PREF * neg_norm
 
         is_personal_match = (style_norm > 0.0) or (artist_norm > 0.0) or (cf_norm > 0.0)
         candidate = ScoredCandidate(

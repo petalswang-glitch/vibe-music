@@ -106,16 +106,23 @@ async def audit_logs(
     session: Session,
     page_num: Annotated[int, Query(alias="pageNum", ge=1)] = 1,
     page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
+    action: Annotated[str | None, Query(max_length=64)] = None,
+    target_type: Annotated[str | None, Query(alias="targetType", max_length=64)] = None,
 ):
     statement = select(
         AuditLog.id,
         AuditLog.actor_admin_id,
+        Admin.username.label("actor_username"),
         AuditLog.action,
         AuditLog.target_type,
         AuditLog.target_id,
         AuditLog.detail,
         AuditLog.created_at,
-    )
+    ).outerjoin(Admin, AuditLog.actor_admin_id == Admin.id)
+    if action and action.strip():
+        statement = statement.where(AuditLog.action.ilike(f"%{action.strip()}%"))
+    if target_type and target_type.strip():
+        statement = statement.where(AuditLog.target_type == target_type.strip())
     total, rows = await repository.page(
         session, statement, page_num, page_size, (AuditLog.created_at.desc(), AuditLog.id.desc())
     )
@@ -127,6 +134,7 @@ async def audit_logs(
                 {
                     "id": r["id"],
                     "actorAdminId": r["actor_admin_id"],
+                    "actorUsername": r["actor_username"],
                     "action": r["action"],
                     "targetType": r["target_type"],
                     "targetId": r["target_id"],

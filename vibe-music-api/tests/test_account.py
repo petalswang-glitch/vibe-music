@@ -56,9 +56,13 @@ async def account(database_session, test_redis_url):
         redis = app.state.redis
         await redis.ping()
         # This fixture uses a dedicated non-0 Redis DB (default DB15), never a business DB.
-        guard_keys = [key async for key in redis.scan_iter(match="guard:v1:*")]
-        if guard_keys:
-            await redis.delete(*guard_keys)
+        stale_keys = [
+            key
+            for pattern in ("guard:v1:*", "cache:*", "chart:*")
+            async for key in redis.scan_iter(match=pattern)
+        ]
+        if stale_keys:
+            await redis.delete(*stale_keys)
         emails = {email}
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"

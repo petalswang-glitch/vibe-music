@@ -117,8 +117,8 @@ async def recall_itemcf_scores(
         SongSimilarity.similar_song_id,
         SongSimilarity.score,
     ).where(SongSimilarity.song_id.in_(seed_ids))
-    if profile.favorite_song_ids:
-        stmt = stmt.where(SongSimilarity.similar_song_id.not_in(profile.favorite_song_ids))
+    if profile.excluded_song_ids:
+        stmt = stmt.where(SongSimilarity.similar_song_id.not_in(profile.excluded_song_ids))
 
     aggregated: dict[int, float] = {}
     for seed_id, candidate_id, sim_score in (await session.execute(stmt)).all():
@@ -135,8 +135,8 @@ async def recall_personal_candidate_ids(
     *,
     limit: int = POOL_SIZE,
 ) -> list[int]:
-    """Multi-path recall: top genres + ItemCF neighbors + top artists (excluding favorites)."""
-    exclude = profile.favorite_song_ids
+    """Multi-path recall: top genres + ItemCF neighbors + top artists (excluding favs/dislikes)."""
+    exclude = profile.excluded_song_ids
     order = (Song.release_time.desc().nulls_last(), Song.id.desc())
 
     style_ids: list[int] = []
@@ -206,7 +206,7 @@ async def cached_personal_pool(
         existing = set(
             await session.scalars(select(Song.id).where(Song.id.in_(cached_ids)))
         )
-        if len(existing) == len(cached_ids) and not (existing & profile.favorite_song_ids):
+        if len(existing) == len(cached_ids) and not (existing & profile.excluded_song_ids):
             return cached_ids
 
     ids = await recall_personal_candidate_ids(session, profile)
@@ -229,7 +229,7 @@ async def recall_hot_and_fresh(
     hot_rows = (
         await session.execute(
             select(PlayEvent.song_id, func.count(PlayEvent.id).label("cnt"))
-            .where(PlayEvent.created_at >= cutoff)
+            .where(PlayEvent.created_at >= cutoff, PlayEvent.source != "skip")
             .group_by(PlayEvent.song_id)
             .order_by(func.count(PlayEvent.id).desc(), PlayEvent.song_id.desc())
             .limit(HOT_RECALL_LIMIT * 2)
@@ -305,7 +305,8 @@ async def recommend_songs(
     """Recommend up to `limit` songs via 4-layer profile -> recall -> rank -> diversify."""
     now = datetime.now(UTC)
     profile = await build_user_profile(session, user_id, now=now) if user_id is not None else None
-    exclude = profile.favorite_song_ids if profile else set()
+    exclude = profile.excluded_song_ids if profile else set()
+    disliked = profile.disliked_song_ids if profile else set()
 
     personal_ids: list[int] = []
     cf_scores: dict[int, float] = {}
@@ -333,14 +334,15 @@ async def recommend_songs(
     selected = diversify_and_select(personalized, exploration, limit=limit)
     result = _strip_internal_fields(selected)
 
-    # Safety fallback when the catalogue has fewer than `limit` non-favorite songs.
+    # Safety fallback when the catalogue has fewer than `limit` non-excluded songs.
     if len(result) < limit:
         chosen = {row["song_id"] for row in result}
+        fb_stmt = repository.song_selection()
+        if disliked:
+            fb_stmt = fb_stmt.where(Song.id.not_in(disliked))
         fallback = await repository.mappings(
             session,
-            repository.song_selection()
-            .order_by(Song.release_time.desc().nulls_last(), Song.id.desc())
-            .limit(limit),
+            fb_stmt.order_by(Song.release_time.desc().nulls_last(), Song.id.desc()).limit(limit),
         )
         for row in fallback:
             if row["song_id"] not in chosen:

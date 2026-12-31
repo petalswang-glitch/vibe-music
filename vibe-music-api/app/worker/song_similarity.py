@@ -11,10 +11,12 @@ import math
 from collections import defaultdict
 from datetime import UTC, datetime
 
+from redis.asyncio import Redis
 from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
+from app.core.distributed_lock import RedisDistributedLock
 from app.models import Favorite, ListeningHistory, PlaylistBinding, SongSimilarity
 
 logger = logging.getLogger(__name__)
@@ -168,16 +170,24 @@ async def rebuild_song_similarities(
 async def run_worker(*, once: bool, interval_seconds: float, top_k: int) -> None:
     settings = get_settings()
     engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+    redis = Redis.from_url(settings.redis_url, socket_connect_timeout=3, socket_timeout=3)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         while True:
-            async with session_factory() as session:
-                stats = await rebuild_song_similarities(session, top_k=top_k, commit=True)
-            logger.info("ItemCF similarity rebuild finished: %s", stats)
+            async with RedisDistributedLock(
+                redis, "worker:itemcf", ttl_ms=30_000, auto_renew=True
+            ) as acquired:
+                if acquired:
+                    async with session_factory() as session:
+                        stats = await rebuild_song_similarities(session, top_k=top_k, commit=True)
+                    logger.info("ItemCF similarity rebuild finished: %s", stats)
+                else:
+                    logger.info("Another ItemCF worker holds the lock; skipping cycle")
             if once:
                 return
             await asyncio.sleep(interval_seconds)
     finally:
+        await redis.aclose()
         await engine.dispose()
 
 

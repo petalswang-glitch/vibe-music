@@ -1,6 +1,17 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, Integer, String, Text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -52,3 +63,44 @@ class MediaGcOutbox(Base):
     next_retry_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DigitalDrop(Base):
+    __tablename__ = "tb_digital_drops"
+    __table_args__ = (
+        CheckConstraint("total_stock >= 0", name="ck_tb_digital_drops_total_non_neg"),
+        CheckConstraint("remaining_stock >= 0", name="ck_tb_digital_drops_rem_non_neg"),
+        CheckConstraint("remaining_stock <= total_stock", name="ck_tb_digital_drops_bounds"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    album_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tb_album.id", ondelete="SET NULL", onupdate="CASCADE"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(120))
+    subtitle: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    cover_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    total_stock: Mapped[int] = mapped_column(Integer)
+    remaining_stock: Mapped[int] = mapped_column(Integer)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DropOrder(Base):
+    __tablename__ = "tb_drop_orders"
+    __table_args__ = (
+        UniqueConstraint("drop_id", "user_id", name="uq_tb_drop_orders_drop_user"),
+        Index("ix_tb_drop_orders_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    order_no: Mapped[str] = mapped_column(String(64), unique=True)
+    drop_id: Mapped[int] = mapped_column(
+        ForeignKey("tb_digital_drops.id", ondelete="CASCADE", onupdate="CASCADE")
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("tb_user.id", ondelete="CASCADE", onupdate="CASCADE")
+    )
+    status: Mapped[str] = mapped_column(String(16), default="confirmed", server_default="confirmed")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

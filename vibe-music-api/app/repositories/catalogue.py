@@ -128,14 +128,19 @@ async def artist_detail(session: AsyncSession, artist_id):
     return {**dict(row), "songs": songs}
 
 
-async def song_detail(session: AsyncSession, song_id, *, user_id=None):
+async def song_meta(session: AsyncSession, song_id):
     result = await session.execute(
         song_selection().add_columns(Song.lyric).where(Song.id == song_id)
     )
     row = result.mappings().first()
-    if row is None:
+    return dict(row) if row is not None else None
+
+
+async def song_detail(session: AsyncSession, song_id, *, user_id=None):
+    meta = await song_meta(session, song_id)
+    if meta is None:
         return None
-    return {**dict(row), "comments": await comments(session, song_id=song_id, user_id=user_id)}
+    return {**meta, "comments": await comments(session, song_id=song_id, user_id=user_id)}
 
 
 async def playlist_detail(session: AsyncSession, playlist_id, *, user_id=None):

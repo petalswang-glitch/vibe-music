@@ -52,13 +52,23 @@ def compute_text_score(
     artist_names: list[str],
     album: str = "",
     style_names: list[str] | None = None,
+    title_pinyin: str | None = None,
+    title_initials: str | None = None,
+    artist_pinyins: list[str] | None = None,
+    artist_initials: list[str] | None = None,
+    lyric_matched: bool = False,
     trgm_sim: float = 0.0,
 ) -> float:
-    """Relevance-first text score in [0, 100]: exact > prefix > multi-token > substring > fuzzy."""
+    """Relevance-first text score [0, 100]: exact > prefix > multi > pinyin > sub > lyric."""
     title_norm = normalize_text(title)
     artists_norm = [normalize_text(a) for a in artist_names if a]
     album_norm = normalize_text(album)
     styles_norm = [normalize_text(s) for s in (style_names or ()) if s]
+    t_py = normalize_text(title_pinyin)
+    t_init = normalize_text(title_initials)
+    a_pys = [normalize_text(p) for p in (artist_pinyins or ()) if p]
+    a_inits = [normalize_text(i) for i in (artist_initials or ()) if i]
+    compact_q = query_norm.replace(" ", "")
 
     if not query_norm:
         return 0.0
@@ -72,7 +82,7 @@ def compute_text_score(
         return 78.0
 
     if len(tokens) >= 2:
-        combined_core = " ".join([title_norm, *artists_norm])
+        combined_core = " ".join([title_norm, *artists_norm, t_py, t_init, *a_pys, *a_inits])
         combined_all = " ".join([combined_core, album_norm, *styles_norm])
         if all(tok in combined_core for tok in tokens):
             bonus = 6.0 if any(title_norm.startswith(tok) for tok in tokens) else 0.0
@@ -80,15 +90,41 @@ def compute_text_score(
         if all(tok in combined_all for tok in tokens):
             return 66.0
 
+    if compact_q and (
+        t_py == compact_q
+        or t_init == compact_q
+        or any(p == compact_q for p in a_pys)
+        or any(i == compact_q for i in a_inits)
+    ):
+        return 62.0
+
     if query_norm in title_norm:
         return 58.0
     if any(query_norm in a for a in artists_norm):
         return 52.0
+    if compact_q and (
+        t_py.startswith(compact_q)
+        or t_init.startswith(compact_q)
+        or any(p.startswith(compact_q) for p in a_pys)
+        or any(i.startswith(compact_q) for i in a_inits)
+    ):
+        return 50.0
     if query_norm in album_norm or any(query_norm in s for s in styles_norm):
         return 44.0
+    if compact_q and (
+        compact_q in t_py
+        or compact_q in t_init
+        or any(compact_q in p for p in a_pys)
+        or any(compact_q in i for i in a_inits)
+    ):
+        return 42.0
+    if lyric_matched:
+        return 40.0
 
     if tokens:
-        combined_all = " ".join([title_norm, *artists_norm, album_norm, *styles_norm])
+        combined_all = " ".join(
+            [title_norm, *artists_norm, album_norm, *styles_norm, t_py, t_init, *a_pys, *a_inits]
+        )
         matched = sum(1 for tok in tokens if tok in combined_all)
         if matched > 0:
             return round(34.0 * (matched / len(tokens)), 4)

@@ -1,13 +1,16 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import get_cache
 from app.db.session import get_session
 from app.models import Album, Artist, Song, SongArtist
 from app.repositories import catalogue as repository
 from app.schemas.song import PageResult, Result, SongView
+from app.services.auth import optional_user_id
+from app.services.favorite import mark_songs
 
 router = APIRouter(prefix="/v1", tags=["albums & credits"])
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -49,29 +52,32 @@ async def list_albums(
 
 
 @router.get("/albums/{album_id}")
-async def album_detail(album_id: EntityId, session: Session):
-    row = (
-        await session.execute(
-            select(
-                Album.id.label("album_id"),
-                Album.title,
-                Album.artist_id,
-                Artist.name.label("artist_name"),
-                Album.cover_url,
-                Album.release_date,
-                Album.introduction,
+async def album_detail(
+    album_id: EntityId, request: Request, response: Response, session: Session
+):
+    async def _load_album():
+        row = (
+            await session.execute(
+                select(
+                    Album.id.label("album_id"),
+                    Album.title,
+                    Album.artist_id,
+                    Artist.name.label("artist_name"),
+                    Album.cover_url,
+                    Album.release_date,
+                    Album.introduction,
+                )
+                .outerjoin(Artist, Album.artist_id == Artist.id)
+                .where(Album.id == album_id)
             )
-            .outerjoin(Artist, Album.artist_id == Artist.id)
-            .where(Album.id == album_id)
+        ).mappings().first()
+        if row is None:
+            return None
+        songs = await repository.mappings(
+            session,
+            repository.song_selection().where(Song.album_id == album_id).order_by(Song.id),
         )
-    ).mappings().first()
-    if row is None:
-        raise HTTPException(404, "专辑不存在")
-    songs = await repository.mappings(
-        session, repository.song_selection().where(Song.album_id == album_id).order_by(Song.id)
-    )
-    return Result(
-        data={
+        return {
             "albumId": row["album_id"],
             "title": row["title"],
             "artistId": row["artist_id"],
@@ -81,7 +87,26 @@ async def album_detail(album_id: EntityId, session: Session):
             "introduction": row["introduction"],
             "songs": [SongView(**s).model_dump(mode="json", by_alias=True) for s in songs],
         }
+
+    cache = get_cache(request)
+    data = (
+        await cache.get_or_load(
+            f"cache:album:v1:{album_id}", _load_album, l1_ttl=20.0, l2_ttl=600, jitter=120
+        )
+        if cache is not None
+        else await _load_album()
     )
+    if data is None:
+        raise HTTPException(404, "专辑不存在")
+    # Fresh per-user favorite decoration (动静分离)
+    songs_copy = [dict(item) for item in data["songs"]]
+    user_id = await optional_user_id(request, session)
+    if user_id is not None and songs_copy:
+        song_models = [SongView.model_validate(item) for item in songs_copy]
+        await mark_songs(session, user_id, song_models)
+        songs_copy = [m.model_dump(mode="json", by_alias=True) for m in song_models]
+    response.headers["Cache-Control"] = "private, no-store"
+    return Result(data={**data, "songs": songs_copy})
 
 
 @router.get("/songs/{song_id}/credits")

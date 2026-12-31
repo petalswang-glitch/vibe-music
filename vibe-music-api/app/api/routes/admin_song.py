@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from starlette.concurrency import run_in_threadpool
 
 from app.api.routes.admin import Administrator, Session
+from app.core.cache import get_cache
 from app.models import Song
 from app.repositories.catalogue import contains
 from app.schemas.admin import LegacyId
@@ -59,9 +60,18 @@ async def add(body: SongAdd, admin: Administrator, session: Session):
     return Result(message="添加成功", data=None)
 
 
+async def _invalidate_songs(request: Request, song_ids: list[int]) -> None:
+    cache = get_cache(request)
+    if cache is None:
+        return
+    for sid in song_ids:
+        await cache.invalidate(f"cache:song:meta:v1:{sid}")
+
+
 @router.put("/updateSong", response_model=Result[None])
-async def edit(body: SongUpdate, admin: Administrator, session: Session):
+async def edit(body: SongUpdate, admin: Administrator, session: Session, request: Request):
     await service.edit(session, body)
+    await _invalidate_songs(request, [body.song_id])
     await log_admin_action(
         session,
         admin_id=admin.id,
@@ -170,6 +180,7 @@ async def cover(
     id: Id, cover: UploadFile, admin: Administrator, session: Session, request: Request
 ):
     await service.cover(session, request, id, cover)
+    await _invalidate_songs(request, [id])
     return Result(message="更新成功", data=None)
 
 
@@ -187,12 +198,14 @@ async def audio(
 
         raise BusinessError("音频时长无效")
     await service.audio(session, request, id, audio, duration)
+    await _invalidate_songs(request, [id])
     return Result(message="更新成功", data=None)
 
 
 @router.delete("/deleteSong/{id}", response_model=Result[None])
 async def remove(id: Id, admin: Administrator, session: Session, request: Request):
     await service.remove(session, request, [id], single=True)
+    await _invalidate_songs(request, [id])
     await log_admin_action(
         session, admin_id=admin.id, action="song.delete", target_type="song", target_id=id
     )
@@ -204,6 +217,7 @@ async def remove_many(
     ids: list[LegacyId], admin: Administrator, session: Session, request: Request
 ):
     await service.remove(session, request, ids)
+    await _invalidate_songs(request, list(ids))
     await log_admin_action(
         session,
         admin_id=admin.id,

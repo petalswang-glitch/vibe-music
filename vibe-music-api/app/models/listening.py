@@ -1,6 +1,15 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -38,3 +47,17 @@ class SongSimilarity(Base):
     score: Mapped[float] = mapped_column(Float, nullable=False)
     co_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class UserDislike(Base):
+    __tablename__ = "tb_user_dislike"
+    __table_args__ = (Index("ix_tb_user_dislike_user_created", "user_id", "created_at"),)
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("tb_user.id", ondelete="CASCADE", onupdate="CASCADE"), primary_key=True
+    )
+    song_id: Mapped[int] = mapped_column(
+        ForeignKey("tb_song.id", ondelete="CASCADE", onupdate="CASCADE"), primary_key=True
+    )
+    reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

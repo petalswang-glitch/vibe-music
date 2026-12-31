@@ -104,3 +104,48 @@ async def test_download_streams_owned_database_key_and_never_forwards_token(acco
         f"/song/{library[0][1].id}/download", headers=bearer(token)
     )
     assert missing.status_code == 404
+
+
+async def test_listening_history_list_delete_and_clear(account, library):
+    session = account["session"]
+    songs, _ = library
+    client = account["client"]
+    assert (await client.get("/v1/listening/history")).status_code == 401
+
+    token = await login(account)
+    now = datetime.now(UTC)
+    session.add_all([
+        ListeningHistory(
+            user_id=account["user"].id,
+            song_id=songs[0].id,
+            play_count=3,
+            last_played_at=now - timedelta(hours=2),
+        ),
+        ListeningHistory(
+            user_id=account["user"].id,
+            song_id=songs[1].id,
+            play_count=1,
+            last_played_at=now - timedelta(minutes=5),
+        ),
+    ])
+    await session.flush()
+
+    res = await client.get("/v1/listening/history", headers=bearer(token))
+    assert res.status_code == 200 and res.headers["cache-control"] == "private, no-store"
+    data = res.json()["data"]
+    assert data["total"] == 2
+    assert [item["songId"] for item in data["items"]] == [songs[1].id, songs[0].id]
+    assert data["items"][0]["playCount"] == 1
+    assert data["items"][1]["playCount"] == 3 and data["items"][1]["likeStatus"] == 1
+
+    # Remove single item
+    rem = await client.delete(f"/v1/listening/history/{songs[1].id}", headers=bearer(token))
+    assert rem.status_code == 200 and rem.json()["code"] == 0
+    after_one = (await client.get("/v1/listening/history", headers=bearer(token))).json()["data"]
+    assert after_one["total"] == 1 and after_one["items"][0]["songId"] == songs[0].id
+
+    # Clear all
+    cleared = await client.delete("/v1/listening/history", headers=bearer(token))
+    assert cleared.status_code == 200 and cleared.json()["data"]["deleted"] == 1
+    after_clear = (await client.get("/v1/listening/history", headers=bearer(token))).json()["data"]
+    assert after_clear["total"] == 0 and after_clear["items"] == []

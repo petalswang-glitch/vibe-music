@@ -27,6 +27,8 @@ from app.api.routes import (
     album,
     catalogue,
     community,
+    drops,
+    engagement,
     favorite,
     health,
     media,
@@ -34,6 +36,7 @@ from app.api.routes import (
     song,
     user_playlist,
 )
+from app.core.cache import MultiLevelCache
 from app.core.config import Settings, get_settings
 from app.core.security import BusinessError
 
@@ -52,6 +55,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.engine = engine
         application.state.session_factory = async_sessionmaker(engine, expire_on_commit=False)
         application.state.redis = redis
+        application.state.cache = MultiLevelCache(redis)
+        application.state.cache.start_invalidation_listener()
         application.state.media_store = Minio(
             config.minio_endpoint,
             access_key=config.minio_access_key,
@@ -80,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            await application.state.cache.close()
             await application.state.agent_http.aclose()
             await application.state.metadata_http.aclose()
             await application.state.media_http.aclose()
@@ -158,6 +164,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(search.router)
     application.include_router(catalogue.router)
     application.include_router(album.router)
+    application.include_router(drops.router)
+    application.include_router(engagement.router)
     application.include_router(user_playlist.router)
     application.include_router(account.router)
     application.include_router(admin.router)

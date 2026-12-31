@@ -30,9 +30,13 @@ class SearchPlaylistView(ApiModel):
     style: str | None = None
 
 
+class SearchSongView(SongView):
+    matched_lyric: str | None = None
+
+
 class SearchSongSection(ApiModel):
     total: int
-    items: list[SongView]
+    items: list[SearchSongView]
 
 
 class SearchArtistSection(ApiModel):
