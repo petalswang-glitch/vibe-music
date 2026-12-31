@@ -5,12 +5,14 @@ import { usePathname } from "next/navigation";
 import {
   Disc3,
   Flame,
+  History,
   Home,
   Heart,
   Library,
   ListPlus,
   MicVocal,
   Moon,
+  Sparkles,
   Sun,
 } from "lucide-react";
 import { Suspense, type ReactNode } from "react";
@@ -64,10 +66,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         {[
           { href: "/", label: "推荐" },
           { href: "/charts", label: "热歌榜" },
+          { href: "/drops", label: "限量黑胶" },
           { href: "/library", label: "曲库" },
           { href: "/artist", label: "歌手" },
           { href: "/playlist", label: "歌单" },
           { href: "/my-playlists", label: "我的歌单" },
+          { href: "/history", label: "最近播放" },
           { href: "/like", label: "喜欢" },
         ].map(({ href, label }) => (
           <Link
@@ -105,6 +109,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               热歌榜
             </Link>
             <Link
+              href="/drops"
+              className={`flex items-center gap-3 rounded-lg px-4 py-3 text-sm ${path === "/drops" ? "bg-primary/10 text-primary" : "hover:bg-muted"}`}
+            >
+              <Sparkles size={19} />
+              限量黑胶
+            </Link>
+            <Link
               href="/library"
               className={`flex items-center gap-3 rounded-lg px-4 py-3 text-sm ${path === "/library" ? "bg-primary/10 text-primary" : "hover:bg-muted"}`}
             >
@@ -131,6 +142,13 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <ListPlus size={19} />
               我的歌单
+            </Link>
+            <Link
+              href="/history"
+              className={`flex items-center gap-3 rounded-lg px-4 py-3 text-sm ${path === "/history" ? "bg-primary/10 text-primary" : "hover:bg-muted"}`}
+            >
+              <History size={19} />
+              最近播放
             </Link>
             <Link
               href="/like"

@@ -56,3 +56,16 @@ test("splitHighlightParts splits multi-token matches safely without regex inject
   ]);
   assert.deepEqual(splitHighlightParts("Hello", ""), [{ text: "Hello", match: false }]);
 });
+
+
+import { shouldReportSkip } from "../src/lib/listening-recorder.ts";
+
+test("shouldReportSkip only triggers for deliberate 2s-15s skips below half track duration", () => {
+  assert.equal(shouldReportSkip(0.5, 200), false);
+  assert.equal(shouldReportSkip(5, 200), true);
+  assert.equal(shouldReportSkip(15, 200), true);
+  assert.equal(shouldReportSkip(16, 200), false);
+  // Short 12s interlude skipped at 8s (>50%) should not count as dislike
+  assert.equal(shouldReportSkip(8, 12), false);
+  assert.equal(shouldReportSkip(4, 0), true);
+});

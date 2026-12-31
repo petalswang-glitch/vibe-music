@@ -108,11 +108,22 @@ export function SongTable({
                         className="hidden group-hover:block"
                       />
                     </button>
-                    <span
-                      className={`font-medium ${currentId === song.songId ? "text-primary" : ""}`}
-                    >
-                      <HighlightText text={song.songName} query={highlightQuery} />
-                    </span>
+                    <div className="min-w-0">
+                      <span
+                        className={`block font-medium ${currentId === song.songId ? "text-primary" : ""}`}
+                      >
+                        <HighlightText text={song.songName} query={highlightQuery} />
+                      </span>
+                      {(song as Song & { matchedLyric?: string | null }).matchedLyric && (
+                        <p className="mt-0.5 max-w-xs truncate text-xs text-muted-foreground sm:max-w-md">
+                          歌词：
+                          <HighlightText
+                            text={(song as Song & { matchedLyric?: string | null }).matchedLyric!}
+                            query={highlightQuery}
+                          />
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </td>
                 <td className="px-4 py-4 text-muted-foreground">

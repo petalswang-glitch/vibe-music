@@ -2,11 +2,13 @@
 
 import { QueueTracks } from "@/components/queue-tracks";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronDown,
   Clock3,
+  Disc3,
   LoaderCircle,
   Moon,
   Pause,
@@ -29,6 +31,17 @@ import { CommunityComments } from "@/components/community-comments";
 import { LyricView } from "@/components/lyric-view";
 
 type SongDetail = Song & { lyric: string | null; comments: Comment[] };
+type SongCredits = {
+  songId: number;
+  album: { albumId: number; title: string; coverUrl: string | null; releaseDate: string | null } | null;
+  artists: { artistId: number; artistName: string; avatar: string | null; role: string; position: number }[];
+};
+const creditRoleLabels: Record<string, string> = {
+  primary: "主唱",
+  featured: "合作",
+  composer: "作曲",
+  lyricist: "作词",
+};
 const clockFormat = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
   hour: "2-digit",
@@ -57,6 +70,12 @@ export function PlayerDetail({
     queryFn: ({ signal }) =>
       getApi<SongDetail | null>(`/song/getSongDetail/${song!.songId}`, signal),
     enabled: ready && Boolean(song),
+  });
+  const credits = useQuery({
+    queryKey: ["song", "credits", song?.songId],
+    queryFn: ({ signal }) => getApi<SongCredits>(`/v1/songs/${song!.songId}/credits`, signal),
+    enabled: Boolean(song),
+    staleTime: 60_000,
   });
   useEffect(() => {
     const element = dialog.current;
@@ -122,21 +141,57 @@ export function PlayerDetail({
           <p className="mt-3 text-muted-foreground">
             {detail.data?.artistName ?? song?.artistName ?? ""}
           </p>
+          {(credits.data?.artists.length || credits.data?.album) && (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs">
+              {credits.data?.artists.map((credit) => (
+                <Link
+                  key={`${credit.artistId}-${credit.role}`}
+                  href={`/artist/${credit.artistId}`}
+                  onClick={onClose}
+                  className="rounded-full border bg-card px-2.5 py-1 text-muted-foreground hover:border-primary hover:text-primary"
+                >
+                  {creditRoleLabels[credit.role] ?? credit.role}：{credit.artistName}
+                </Link>
+              ))}
+              {credits.data?.album && (
+                <Link
+                  href={`/album/${credits.data.album.albumId}`}
+                  onClick={onClose}
+                  className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 font-medium text-primary hover:opacity-85"
+                >
+                  <Disc3 size={12} /> 专辑：{credits.data.album.title}
+                </Link>
+              )}
+            </div>
+          )}
           <div className="mt-8 flex w-full max-w-md items-center gap-3">
             <span className="text-xs tabular-nums text-muted-foreground">
               {formatDuration(String(state.currentTime))}
             </span>
-            <input
-              type="range"
-              aria-label="详情播放进度"
-              min={0}
-              max={state.duration || 0}
-              step={0.1}
-              value={Math.min(state.currentTime, state.duration)}
-              disabled={!song || !state.duration}
-              onChange={(event) => state.seek(Number(event.target.value))}
-              className="min-w-0 flex-1 accent-primary"
-            />
+            <div className="relative flex min-w-0 flex-1 items-center">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 h-1.5 overflow-hidden rounded-full bg-muted"
+              >
+                <div
+                  className="h-full bg-primary/25 transition-[width] duration-300"
+                  style={{
+                    width: `${state.duration > 0 ? Math.min(100, (state.bufferedTime / state.duration) * 100) : 0}%`,
+                  }}
+                />
+              </div>
+              <input
+                type="range"
+                aria-label="详情播放进度"
+                min={0}
+                max={state.duration || 0}
+                step={0.1}
+                value={Math.min(state.currentTime, state.duration)}
+                disabled={!song || !state.duration}
+                onChange={(event) => state.seek(Number(event.target.value))}
+                className="relative z-10 w-full cursor-pointer accent-primary"
+              />
+            </div>
             <span className="text-xs tabular-nums text-muted-foreground">
               {formatDuration(String(state.duration))}
             </span>

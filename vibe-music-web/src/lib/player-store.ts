@@ -53,6 +53,7 @@ export type PlayerState = {
   volume: number;
   previousVolume: number;
   currentTime: number;
+  bufferedTime: number;
   duration: number;
   wantsToPlay: boolean;
   isPlaying: boolean;
@@ -116,6 +117,7 @@ export function createPlayerStore(options?: { random?: () => number }) {
     volume: 50,
     previousVolume: 50,
     currentTime: 0,
+    bufferedTime: 0,
     duration: 0,
     wantsToPlay: false,
     isPlaying: false,

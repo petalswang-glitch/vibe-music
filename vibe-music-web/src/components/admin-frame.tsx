@@ -16,6 +16,7 @@ import {
   ListMusic,
   Images,
   LayoutDashboard,
+  ShieldCheck,
 } from "lucide-react";
 import { useAdmin } from "@/providers/admin-provider";
 import { authError } from "@/providers/auth-provider";
@@ -217,6 +218,14 @@ export function AdminFrame({ children }: { children: ReactNode }) {
             <MessageSquare size={18} />
             反馈管理
           </Link>
+          <Link
+            href="/admin/audit"
+            aria-current={path === "/admin/audit" ? "page" : undefined}
+            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm ${path === "/admin/audit" ? "bg-blue-500/20 text-blue-300" : "hover:bg-white/10"}`}
+          >
+            <ShieldCheck size={18} />
+            审计日志
+          </Link>
         </nav>
       </aside>
       <div className="min-w-0 flex-1">
@@ -235,7 +244,9 @@ export function AdminFrame({ children }: { children: ReactNode }) {
                       ? "歌手管理"
                       : path.startsWith("/admin/users")
                         ? "用户管理"
-                        : "反馈管理"}
+                        : path.startsWith("/admin/audit")
+                          ? "审计日志"
+                          : "反馈管理"}
           </span>
           <div className="flex items-center gap-3 text-sm">
             <span>{admin.username}</span>

@@ -72,16 +72,36 @@ export function GlobalPlayer({
           : ListMusic;
   const time = formatDuration(String(state.currentTime));
   const total = formatDuration(String(state.duration));
+  const bufferedPct =
+    state.duration > 0 ? Math.min(100, (state.bufferedTime / state.duration) * 100) : 0;
 
   return (
     <footer className="sticky bottom-0 z-30 shrink-0 border-t bg-background/95 shadow-player backdrop-blur-md">
       {state.error && (
-        <p
+        <div
           role="alert"
-          className="border-b px-5 py-2 text-center text-sm text-destructive"
+          className="flex flex-wrap items-center justify-center gap-3 border-b px-5 py-2 text-sm text-destructive"
         >
-          {state.error}
-        </p>
+          <span>{state.error}</span>
+          {song && (
+            <button
+              type="button"
+              onClick={state.toggle}
+              className="rounded-md border border-destructive/40 px-2.5 py-0.5 text-xs hover:bg-destructive/10"
+            >
+              重试
+            </button>
+          )}
+          {state.queue.length > 1 && (
+            <button
+              type="button"
+              onClick={() => state.advance(1)}
+              className="rounded-md bg-primary px-2.5 py-0.5 text-xs text-white hover:opacity-90"
+            >
+              跳过下一首
+            </button>
+          )}
+        </div>
       )}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3 md:px-7">
         <button
@@ -144,18 +164,29 @@ export function GlobalPlayer({
           </button>
         </div>
         <div className="order-last flex w-full items-center gap-3 md:order-none md:min-w-20 md:flex-1">
-          <input
-            type="range"
-            aria-label="播放进度"
-            aria-valuetext={`${time} / ${total}`}
-            min={0}
-            max={state.duration || 0}
-            step={0.1}
-            value={Math.min(state.currentTime, state.duration)}
-            disabled={!song || !state.duration}
-            onChange={(event) => state.seek(Number(event.target.value))}
-            className="min-w-0 flex-1 accent-primary"
-          />
+          <div className="relative flex min-w-0 flex-1 items-center">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 h-1.5 overflow-hidden rounded-full bg-muted"
+            >
+              <div
+                className="h-full bg-primary/25 transition-[width] duration-300"
+                style={{ width: `${bufferedPct}%` }}
+              />
+            </div>
+            <input
+              type="range"
+              aria-label="播放进度"
+              aria-valuetext={`${time} / ${total}`}
+              min={0}
+              max={state.duration || 0}
+              step={0.1}
+              value={Math.min(state.currentTime, state.duration)}
+              disabled={!song || !state.duration}
+              onChange={(event) => state.seek(Number(event.target.value))}
+              className="relative z-10 w-full cursor-pointer accent-primary"
+            />
+          </div>
           <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
             {time} / {total}
           </span>

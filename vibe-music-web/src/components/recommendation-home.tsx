@@ -1,17 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   AudioLines,
   ChevronRight,
   LoaderCircle,
   Play,
   RefreshCw,
+  ThumbsDown,
 } from "lucide-react";
+import { useState } from "react";
 import { BannerCarousel } from "@/components/banner-carousel";
+import { CheckinPill } from "@/components/checkin-pill";
 import { CoverImage } from "@/components/cover-image";
-import { getApi } from "@/lib/api-client";
+import { apiClient, getApi, postApi } from "@/lib/api-client";
 import { formatDuration } from "@/lib/format-duration";
 import { usePlayer } from "@/providers/player-provider";
 import type { Banner, Playlist } from "@/types/catalogue";
@@ -84,13 +87,16 @@ function PlaylistSection() {
             </span>
           </h2>
         </div>
-        <Link
-          href="/playlist"
-          className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-primary"
-        >
-          更多
-          <ChevronRight size={16} />
-        </Link>
+        <div className="flex items-center gap-3">
+          <CheckinPill />
+          <Link
+            href="/playlist"
+            className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-primary"
+          >
+            更多
+            <ChevronRight size={16} />
+          </Link>
+        </div>
       </div>
       {result.isPending ? (
         <div role="status" className="grid grid-cols-3 gap-5 md:grid-cols-5">
@@ -147,6 +153,10 @@ function SongSection() {
     (state) => state.queue[state.currentIndex]?.songId,
   );
   const playing = usePlayer((state) => state.isPlaying);
+  const [hiddenIds, setHiddenIds] = useState<number[]>([]);
+  const [lastDisliked, setLastDisliked] = useState<{ songId: number; songName: string } | null>(
+    null,
+  );
   const result = useQuery({
     queryKey: ["song", "recommended", viewerKey(user?.userId)],
     enabled: ready,
@@ -155,6 +165,29 @@ function SongSection() {
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
   });
+
+  const dislikeMutation = useMutation({
+    mutationFn: (song: Song) =>
+      postApi<{ songId: number; disliked: boolean }>("/v1/recommend/dislike", {
+        songId: song.songId,
+        reason: "not_interested",
+      }),
+    onSuccess: (_data, song) => {
+      setHiddenIds((prev) => (prev.includes(song.songId) ? prev : [...prev, song.songId]));
+      setLastDisliked({ songId: song.songId, songName: song.songName });
+    },
+  });
+
+  const undoDislikeMutation = useMutation({
+    mutationFn: (songId: number) => apiClient.delete(`/v1/recommend/dislike/${songId}`),
+    onSuccess: (_data, songId) => {
+      setHiddenIds((prev) => prev.filter((id) => id !== songId));
+      setLastDisliked((prev) => (prev?.songId === songId ? null : prev));
+    },
+  });
+
+  const visibleSongs = (result.data ?? []).filter((song) => !hiddenIds.includes(song.songId));
+
   return (
     <section aria-labelledby="recommended-songs" aria-busy={result.isFetching}>
       <div className="mb-6 flex items-end justify-between gap-3 border-b pb-4">
@@ -173,7 +206,11 @@ function SongSection() {
           </h2>
         </div>
         <button
-          onClick={() => void result.refetch()}
+          onClick={() => {
+            setHiddenIds([]);
+            setLastDisliked(null);
+            void result.refetch();
+          }}
           disabled={result.isFetching}
           className="inline-flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground hover:text-primary disabled:opacity-40"
         >
@@ -186,6 +223,24 @@ function SongSection() {
           />
         </button>
       </div>
+      {lastDisliked && (
+        <div
+          role="status"
+          className="mb-4 flex items-center justify-between gap-3 rounded-xl border bg-card px-4 py-2.5 text-sm"
+        >
+          <span className="text-muted-foreground">
+            已隐藏「{lastDisliked.songName}」，后续将减少类似推荐
+          </span>
+          <button
+            type="button"
+            disabled={undoDislikeMutation.isPending}
+            onClick={() => undoDislikeMutation.mutate(lastDisliked.songId)}
+            className="shrink-0 font-medium text-primary hover:underline disabled:opacity-40"
+          >
+            撤销
+          </button>
+        </div>
+      )}
       {result.isPending ? (
         <div
           role="status"
@@ -199,7 +254,7 @@ function SongSection() {
         </div>
       ) : result.isError ? (
         <SectionError name="推荐歌曲" retry={() => void result.refetch()} />
-      ) : !result.data.length ? (
+      ) : !visibleSongs.length ? (
         <p
           role="status"
           className="py-14 text-center text-sm text-muted-foreground"
@@ -208,13 +263,13 @@ function SongSection() {
         </p>
       ) : (
         <ol className="grid grid-cols-1 gap-x-16 gap-y-1 md:grid-cols-2">
-          {result.data.map((song, index) => (
-            <li key={song.songId}>
+          {visibleSongs.map((song, index) => (
+            <li key={song.songId} className="group flex items-center gap-1">
               <button
                 aria-label={`播放 ${song.songName}`}
                 aria-current={currentId === song.songId ? "true" : undefined}
-                onClick={() => playQueue(result.data, song.songId)}
-                className={`group grid w-full grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl p-2 text-left transition-colors ${currentId === song.songId ? "bg-primary/10" : "hover:bg-muted"}`}
+                onClick={() => playQueue(visibleSongs, song.songId)}
+                className={`grid min-w-0 flex-1 grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl p-2 text-left transition-colors ${currentId === song.songId ? "bg-primary/10" : "hover:bg-muted"}`}
               >
                 <span className="text-right font-serif-display text-xs tabular-nums text-muted-foreground">
                   {String(index + 1).padStart(2, "0")}
@@ -249,6 +304,18 @@ function SongSection() {
                   {formatDuration(song.duration)}
                 </span>
               </button>
+              {user && (
+                <button
+                  type="button"
+                  title="不感兴趣"
+                  aria-label={`不感兴趣 ${song.songName}`}
+                  disabled={dislikeMutation.isPending}
+                  onClick={() => dislikeMutation.mutate(song)}
+                  className="shrink-0 rounded-lg p-2 text-muted-foreground opacity-0 transition hover:bg-muted hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-30"
+                >
+                  <ThumbsDown size={15} />
+                </button>
+              )}
             </li>
           ))}
         </ol>

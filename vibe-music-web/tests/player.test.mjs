@@ -379,3 +379,25 @@ test("known legacy MinIO addresses become same-origin keys; signed or unsafe add
 test("download filename keeps the audio extension and removes filesystem control characters", () => {
   assert.equal(downloadFilename({ ...song(1, "/media/a.flac"), songName: "A/B?" }), "A_B_ - Artist.flac");
 });
+
+
+test("bufferedTime tracks audio progress ranges and resets when switching tracks", () => {
+  const store = createPlayerStore();
+  const audio = new FakeAudio();
+  const dispose = createAudioController(store, audio);
+  store.getState().playQueue([song(1), song(2)], 1);
+  audio.duration = 200;
+  audio.buffered = {
+    length: 1,
+    start: () => 0,
+    end: () => 85,
+  };
+  audio.emit("progress");
+  assert.equal(store.getState().bufferedTime, 85);
+
+  // Switching to next track resets bufferedTime cleanly
+  audio.buffered = { length: 0, start: () => 0, end: () => 0 };
+  store.getState().advance(1);
+  assert.equal(store.getState().bufferedTime, 0);
+  dispose();
+});

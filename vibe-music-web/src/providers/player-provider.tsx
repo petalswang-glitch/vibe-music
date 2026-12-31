@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { createAudioController } from "@/lib/audio-controller";
-import { createListeningRecorder } from "@/lib/listening-recorder";
+import { createListeningRecorder, shouldReportSkip } from "@/lib/listening-recorder";
 import { handlePlayerShortcut } from "@/lib/player-shortcuts";
 import { getBrowserToken } from "@/lib/api-client";
 import { createPlayerStore, playerSnapshot, restorePlayer, type PlayerState, type PlayerStore } from "@/lib/player-store";
@@ -48,6 +48,28 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       try { localStorage.setItem(storageKey, JSON.stringify(playerSnapshot(state))); } catch { /* Optional persistence. */ }
     };
     const unsubscribe = store.subscribe((state, previous) => {
+      if (state.loadRevision !== previous.loadRevision) {
+        const prevSong = previous.queue[previous.currentIndex];
+        const nextSong = state.queue[state.currentIndex];
+        const token = getBrowserToken();
+        if (
+          token &&
+          prevSong &&
+          prevSong.songId !== nextSong?.songId &&
+          previous.wantsToPlay &&
+          shouldReportSkip(previous.currentTime, previous.duration)
+        ) {
+          void fetch(`/api/song/${prevSong.songId}/skip`, {
+            method: "POST",
+            credentials: "include",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ playedMs: Math.round(previous.currentTime * 1000) }),
+          }).catch(() => {});
+        }
+      }
       const immediate =
         state.queue !== previous.queue ||
         state.currentIndex !== previous.currentIndex ||

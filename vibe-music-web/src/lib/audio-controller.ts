@@ -5,7 +5,27 @@ import type { PlayerState, PlayerStore } from "./player-store.ts";
 export type AudioPort = Pick<HTMLAudioElement,
   "src" | "volume" | "currentTime" | "duration" | "currentSrc" | "error" | "paused"
   | "play" | "pause" | "load" | "removeAttribute" | "addEventListener" | "removeEventListener"
->;
+> & {
+  buffered?: Pick<TimeRanges, "length" | "start" | "end">;
+};
+
+export function readBufferedEnd(audio: AudioPort): number {
+  const ranges = audio.buffered;
+  if (!ranges || ranges.length <= 0) return 0;
+  const now = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  let end = 0;
+  for (let i = 0; i < ranges.length; i++) {
+    const start = ranges.start(i);
+    const finish = ranges.end(i);
+    if (now >= start - 0.5 && now <= finish + 0.5) {
+      end = Math.max(end, finish);
+    } else if (finish > end) {
+      end = finish;
+    }
+  }
+  const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : null;
+  return duration !== null ? Math.max(0, Math.min(end, duration)) : Math.max(0, end);
+}
 
 export function createAudioController(store: PlayerStore, audio: AudioPort) {
   let disposed = false;
@@ -45,6 +65,7 @@ export function createAudioController(store: PlayerStore, audio: AudioPort) {
     const state = store.getState();
     const song = state.queue[state.currentIndex];
     audio.pause();
+    update({ bufferedTime: 0 });
     const url = song ? mediaUrl(song.audioUrl) : null;
     if (!url) {
       audio.removeAttribute("src");
@@ -93,16 +114,23 @@ export function createAudioController(store: PlayerStore, audio: AudioPort) {
     }
   });
   listen("waiting", () => { if (store.getState().wantsToPlay) update({ isLoading: true }); });
+  function syncBuffered() {
+    const end = readBufferedEnd(audio);
+    if (end !== store.getState().bufferedTime) update({ bufferedTime: end });
+  }
+  listen("progress", syncBuffered);
   listen("timeupdate", () => {
     const state = store.getState();
     // Do not let an initial timeupdate(0) wipe out a pending resume position before metadata loads.
     if (state.pendingResumeTime !== null && !state.wantsToPlay) return;
     if (Number.isFinite(audio.currentTime)) update({ currentTime: Math.max(0, audio.currentTime) });
+    syncBuffered();
   });
   listen("loadedmetadata", () => {
     const duration =
       Number.isFinite(audio.duration) && audio.duration >= 0 ? audio.duration : null;
     if (duration !== null) update({ duration });
+    syncBuffered();
     const pending = store.getState().pendingResumeTime;
     if (pending !== null) {
       const target =

@@ -3,6 +3,14 @@ type ListeningAudio = Pick<HTMLAudioElement,
   "currentTime" | "duration" | "paused" | "addEventListener" | "removeEventListener"
 >;
 
+export function shouldReportSkip(playedSeconds: number, durationSeconds: number): boolean {
+  if (!Number.isFinite(playedSeconds) || playedSeconds < 2 || playedSeconds > 15) return false;
+  if (Number.isFinite(durationSeconds) && durationSeconds > 0) {
+    return playedSeconds < durationSeconds * 0.5;
+  }
+  return true;
+}
+
 // Record elapsed playback, not seeks or simply clicking the play button.
 export function createListeningRecorder(
   audio: ListeningAudio,

@@ -138,7 +138,7 @@ function SearchResultsInner({
             {q ? `搜索 “${q}”` : "全站搜索"}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            支持歌名、歌手、合作歌手、专辑、流派与拼写容错搜索
+            支持歌名、歌手、合作歌手、拼音/首字母、歌词片段与拼写容错搜索
           </p>
         </div>
         <form
@@ -346,10 +346,9 @@ function SearchResultsInner({
                   <h2 className="text-lg font-semibold">专辑 ({data!.albums.total})</h2>
                   <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-6">
                     {data!.albums.items.map((album) => (
-                      <button
+                      <Link
                         key={album.albumId}
-                        type="button"
-                        onClick={() => updateRoute(album.title, "song", sort)}
+                        href={`/album/${album.albumId}`}
                         className="group rounded-xl border bg-card p-3 text-left transition hover:border-primary/50"
                       >
                         <CoverImage src={album.coverUrl} alt={album.title} />
@@ -359,7 +358,7 @@ function SearchResultsInner({
                         <p className="truncate text-xs text-muted-foreground">
                           {album.artistName ?? "未知歌手"}
                         </p>
-                      </button>
+                      </Link>
                     ))}
                   </div>
                 </div>

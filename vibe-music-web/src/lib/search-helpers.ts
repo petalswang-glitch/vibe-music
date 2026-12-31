@@ -26,11 +26,15 @@ export type SearchPlaylistItem = {
   style: string | null;
 };
 
+export type SearchSongItem = Song & {
+  matchedLyric?: string | null;
+};
+
 export type UnifiedSearchData = {
   query: string;
   type: SearchType;
   sort: SearchSort;
-  songs: { total: number; items: Song[] };
+  songs: { total: number; items: SearchSongItem[] };
   artists: { total: number; items: SearchArtistItem[] };
   albums: { total: number; items: SearchAlbumItem[] };
   playlists: { total: number; items: SearchPlaylistItem[] };
